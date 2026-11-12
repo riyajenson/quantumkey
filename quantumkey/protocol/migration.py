@@ -22,3 +22,10 @@ def revocation_binding(target_credential_id: str) -> bytes:
     """Length-prefixed SHA-256 of the credential to revoke."""
     target = target_credential_id.encode()
     return hashlib.sha256(struct.pack(">I", len(target)) + target).digest()
+
+
+def veto_binding(change_id: str) -> bytes:
+    """Domain-tagged, length-prefixed SHA-256 of the pending change to cancel.
+    The tag keeps it distinct from revocation_binding of an equal string."""
+    change = change_id.encode()
+    return hashlib.sha256(b"veto\x00" + struct.pack(">I", len(change)) + change).digest()

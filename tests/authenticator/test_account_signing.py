@@ -64,6 +64,40 @@ def test_malformed_account_requests_are_refused(request_):
         core.sign("c1", request_)
 
 
+def test_veto_signature_covers_the_change():
+    from quantumkey.protocol.migration import veto_binding
+
+    core, public = make_core()
+    signature = core.sign("c1", SignRequest(Operation.VETO, RP, "tx", CHALLENGE, veto_change="chg-1"))
+    ok = expected(public, Operation.VETO, veto_binding("chg-1"))
+    assert crypto.verify("ML-DSA-44", public.public_key, ok, signature)
+    other = expected(public, Operation.VETO, veto_binding("chg-2"))
+    assert not crypto.verify("ML-DSA-44", public.public_key, other, signature)
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        SignRequest(Operation.VETO, RP, "tx", CHALLENGE),
+        SignRequest(Operation.VETO, RP, "tx", CHALLENGE, veto_change=""),
+        SignRequest(Operation.VETO, RP, "tx", CHALLENGE, veto_change="c", revoke_target="x"),
+        SignRequest(Operation.REVOKE, RP, "tx", CHALLENGE, revoke_target="x", veto_change="c"),
+        SignRequest(Operation.LOGIN, RP, "tx", CHALLENGE, veto_change="c"),
+    ],
+    ids=["no-change", "empty-change", "veto-with-revoke-target", "revoke-with-veto", "login-with-veto"],
+)
+def test_malformed_veto_requests_are_refused(request_):
+    core, _ = make_core()
+    with pytest.raises(SigningRefused):
+        core.sign("c1", request_)
+
+
+def test_virtual_token_signs_a_veto():
+    with VirtualToken() as token:
+        token.create_credential("ML-DSA-44", Policy(rp_id=RP), "c1")
+        assert token.sign("c1", SignRequest(Operation.VETO, RP, "tx", CHALLENGE, veto_change="chg-1"))
+
+
 def test_policy_without_enroll_or_revoke_refuses_both():
     core, _ = make_core(Policy(rp_id=RP, allowed_ops=("login", "migrate")))
     with pytest.raises(SigningRefused, match="not allowed"):

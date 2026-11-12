@@ -9,7 +9,7 @@ from quantumkey.protocol.policy import Policy, PolicyError
 
 def test_operation_codes_are_stable():
     assert [(op.name, int(op)) for op in Operation] == [
-        ("REGISTER", 1), ("LOGIN", 2), ("MIGRATE", 3), ("ENROLL", 4), ("REVOKE", 5)
+        ("REGISTER", 1), ("LOGIN", 2), ("MIGRATE", 3), ("ENROLL", 4), ("REVOKE", 5), ("VETO", 6)
     ]
 
 
@@ -24,7 +24,7 @@ def test_enroll_and_migrate_messages_differ_for_the_same_binding():
 
 def test_unknown_operation_byte_is_still_rejected():
     data = bytearray(SignedMessage(Operation.REVOKE, b"", b"", b"", b"", b"", b"").encode())
-    data[len(b"QuantumKey/v1\x00")] = 6
+    data[len(b"QuantumKey/v1\x00")] = 7
     with pytest.raises(MessageError, match="unknown operation"):
         SignedMessage.decode(bytes(data))
 
@@ -42,8 +42,18 @@ def test_policy_accepts_enroll_and_revoke():
     assert set(parsed.allowed_ops) == {"login", "enroll", "revoke"}
 
 
-def test_default_policy_allows_all_five_operations():
-    assert set(Policy(rp_id="rp").allowed_ops) == {"register", "login", "migrate", "enroll", "revoke"}
+def test_default_policy_allows_all_six_operations():
+    assert set(Policy(rp_id="rp").allowed_ops) == {
+        "register", "login", "migrate", "enroll", "revoke", "veto"
+    }
+
+
+def test_veto_binding_is_change_specific():
+    from quantumkey.protocol.migration import veto_binding
+
+    assert len(veto_binding("chg-1")) == 32
+    assert veto_binding("chg-1") != veto_binding("chg-2")
+    assert veto_binding("chg-1") != revocation_binding("chg-1")  # domain-separated
 
 
 def test_policy_still_rejects_unknown_operations():

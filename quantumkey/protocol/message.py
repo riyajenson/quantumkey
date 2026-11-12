@@ -21,6 +21,7 @@ class Operation(IntEnum):
     MIGRATE = 3
     ENROLL = 4  # an existing credential authorizes an additional one (ADR 0009)
     REVOKE = 5  # an existing credential revokes one of the account's credentials
+    VETO = 6  # an existing credential cancels a pending (delayed) change
 
 
 class MessageError(ValueError):

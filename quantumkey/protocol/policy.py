@@ -30,7 +30,9 @@ class PolicyError(ValueError):
 @dataclass(frozen=True)
 class Policy:
     rp_id: str
-    allowed_ops: tuple[str, ...] = ("register", "login", "migrate", "enroll", "revoke")
+    allowed_ops: tuple[str, ...] = (
+        "register", "login", "migrate", "enroll", "revoke", "veto"
+    )
     not_after: int | None = None  # unix seconds; None means no expiry
     max_signs_per_minute: int = 30
     # Account changes this credential signs take effect only after this many
