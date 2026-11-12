@@ -98,6 +98,7 @@ class EnrollComplete(_Body):
     authorizer_signature: Blob
     new_signature: Blob
     new_device_id: Ident | None = None
+    cosignatures: CoSignatures = []
 
 
 class RevokeStart(_Body):
@@ -109,6 +110,7 @@ class RevokeComplete(_Body):
     transaction_id: Ident
     target_credential_id: Ident
     signature: Blob
+    cosignatures: CoSignatures = []
 
 
 class VetoStart(_Body):
@@ -120,6 +122,20 @@ class VetoComplete(_Body):
     transaction_id: Ident
     change_id: Ident
     signature: Blob
+
+
+class CoSignature(_Body):
+    credential_id: Ident
+    signature: Blob
+
+
+# 7 co-signers + the authorizer = 8 signers (MAX_QUORUM); with ML-DSA-87 a full
+# body stays under the 64 KiB request cap.
+CoSignatures = Annotated[list[CoSignature], Field(max_length=7)]
+
+
+def _cosignatures(items: list[CoSignature]) -> list[tuple[str, bytes]]:
+    return [(c.credential_id, _decode(c.signature)) for c in items]
 
 
 def _bearer(authorization: str | None) -> str:
@@ -268,6 +284,7 @@ def create_app(
                 _decode(body.authorizer_signature),
                 _decode(body.new_signature),
                 body.new_device_id,
+                _cosignatures(body.cosignatures),
             )
         )
 
@@ -279,7 +296,10 @@ def create_app(
     def revoke_complete(body: RevokeComplete) -> dict:
         return _change(
             rp.revoke_complete(
-                body.transaction_id, body.target_credential_id, _decode(body.signature)
+                body.transaction_id,
+                body.target_credential_id,
+                _decode(body.signature),
+                _cosignatures(body.cosignatures),
             )
         )
 

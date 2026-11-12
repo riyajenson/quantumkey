@@ -447,6 +447,53 @@ class RelyingParty:
 
     # -- migration and enrollment (ADR 0006, ADR 0009) ------------------------------
 
+    def _verify_signers(
+        self,
+        session: Session,
+        challenge: Challenge,
+        operation: Operation,
+        extra: bytes,
+        authorizer_signature: bytes,
+        cosignatures: list[tuple[str, bytes]],
+    ) -> tuple[str, str, int]:
+        """Check the authorizer and co-signers of an account change; return
+        (username, authorizer id, delay). Every signer must be a distinct active
+        credential of the account whose policy allows `operation` and whose
+        signature over the operation's message verifies. Together they must
+        number min(largest quorum among them, active credentials) (plan B1);
+        the change waits for the longest delay among them (plan A3)."""
+        authorizer = self._active_credential(session, challenge.credential_id)
+        signers = [(authorizer, authorizer_signature)]
+        for credential_id, signature in cosignatures:
+            if credential_id in {c.credential_id for c, _ in signers}:
+                raise ProtocolError("invalid_cosignature", 422)
+            cosigner = self._active_credential(session, credential_id)
+            if cosigner.username != authorizer.username:
+                raise ProtocolError("unknown_credential", 404)
+            signers.append((cosigner, signature))
+        quorum, delay, valid = 1, 0, True
+        for credential, signature in signers:
+            self._enforce_server_policy(credential, operation)
+            policy = Policy.from_bytes(credential.policy)
+            quorum, delay = max(quorum, policy.quorum), max(delay, policy.delay_seconds)
+            signed = self._message(
+                operation, challenge, credential.credential_id, credential.algorithm,
+                credential.policy_hash, extra=extra,
+            )
+            valid = crypto.verify(credential.algorithm, credential.public_key, signed, signature) and valid
+        if not valid:
+            raise ProtocolError("invalid_signature", 401)
+        active = session.scalar(
+            select(func.count())
+            .select_from(Credential)
+            .where(Credential.username == authorizer.username, Credential.status == "active")
+        )
+        if len(signers) < min(quorum, active):
+            # Migration takes no co-signatures, so it is simply not allowed here.
+            code = "policy_violation" if operation is Operation.MIGRATE else "quorum_not_met"
+            raise ProtocolError(code, 403)
+        return authorizer.username, authorizer.credential_id, delay
+
     def _start_account_change(
         self, purpose: str, username: str, credential_id: str, algorithm: str
     ) -> Started:
@@ -495,12 +542,15 @@ class RelyingParty:
         authorizer_signature: bytes,
         new_signature: bytes,
         new_device_id: str | None = None,
+        cosignatures: list[tuple[str, bytes]] = (),
     ) -> ChangeResult:
-        """Add a credential to the account, authorized by an existing one, which
-        stays active. Pending if the authorizer's policy has a delay."""
+        """Add a credential to the account, authorized by an existing one (and
+        co-signers if the quorum needs them), which stays active. Pending if a
+        signer's policy has a delay."""
         return self._add_authorized_credential(
             Operation.ENROLL, transaction_id, new_credential_id, new_public_key,
             new_policy_bytes, authorizer_signature, new_signature, new_device_id,
+            list(cosignatures),
         )
 
     def _add_authorized_credential(
@@ -513,6 +563,7 @@ class RelyingParty:
         authorizer_signature: bytes,
         new_signature: bytes,
         new_device_id: str | None,
+        cosignatures: list[tuple[str, bytes]] | None = None,
     ) -> ChangeResult:
         """Verify the authorizer's signature over the new credential's binding and
         the new key's proof of possession, then add the new credential. Migration
@@ -525,24 +576,13 @@ class RelyingParty:
         self._check_key(challenge.algorithm, new_public_key)
         new_policy = self._parse_policy(new_policy_bytes)
         with Session(self.engine) as session:
-            authorizer = self._active_credential(session, challenge.credential_id)
-            self._enforce_server_policy(authorizer, operation)
-            authorizer_message = self._message(
-                operation,
-                challenge,
-                authorizer.credential_id,
-                authorizer.algorithm,
-                authorizer.policy_hash,
-                extra=migration_binding(
+            username, authorizer_id, delay = self._verify_signers(
+                session, challenge, operation,
+                migration_binding(
                     new_credential_id, challenge.algorithm, new_public_key, new_policy.digest()
                 ),
+                authorizer_signature, cosignatures or [],
             )
-            authorizer_ok = crypto.verify(
-                authorizer.algorithm, authorizer.public_key, authorizer_message,
-                authorizer_signature,
-            )
-            authorizer_id, username = authorizer.credential_id, authorizer.username
-            delay = Policy.from_bytes(authorizer.policy).delay_seconds
         if delay and operation is Operation.MIGRATE:
             # Migration is immediate, so a delayed credential would skip its delay.
             raise ProtocolError("policy_violation", 403)
@@ -556,8 +596,7 @@ class RelyingParty:
             new_policy.digest(),
             extra=hashlib.sha256(new_public_key).digest(),
         )
-        new_ok = crypto.verify(challenge.algorithm, new_public_key, proof, new_signature)
-        if not (authorizer_ok and new_ok):
+        if not crypto.verify(challenge.algorithm, new_public_key, proof, new_signature):
             raise ProtocolError("invalid_signature", 401)
         now = self.clock()
         try:
@@ -608,7 +647,11 @@ class RelyingParty:
         )
 
     def revoke_complete(
-        self, transaction_id: str, target_id: str, signature: bytes
+        self,
+        transaction_id: str,
+        target_id: str,
+        signature: bytes,
+        cosignatures: list[tuple[str, bytes]] = (),
     ) -> ChangeResult:
         """Revoke `target_id`, authorized by the credential the challenge was
         issued to. The target must be an active credential of the same account
@@ -617,21 +660,10 @@ class RelyingParty:
         self._check_ids(target_id)
         challenge = self._consume(transaction_id, "revoke")
         with Session(self.engine) as session:
-            authorizer = self._active_credential(session, challenge.credential_id)
-            self._enforce_server_policy(authorizer, Operation.REVOKE)
-            message = self._message(
-                Operation.REVOKE,
-                challenge,
-                authorizer.credential_id,
-                authorizer.algorithm,
-                authorizer.policy_hash,
-                extra=revocation_binding(target_id),
+            username, authorizer_id, delay = self._verify_signers(
+                session, challenge, Operation.REVOKE, revocation_binding(target_id),
+                signature, list(cosignatures),
             )
-            valid = crypto.verify(authorizer.algorithm, authorizer.public_key, message, signature)
-            authorizer_id, username = authorizer.credential_id, authorizer.username
-            delay = Policy.from_bytes(authorizer.policy).delay_seconds
-        if not valid:
-            raise ProtocolError("invalid_signature", 401)
         now = self.clock()
         with Session(self.engine) as session, session.begin():
             # Lock the account first, so concurrent revocations are serialized
