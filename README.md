@@ -99,7 +99,10 @@ python -m quantumkey.authenticator.cli --vault vault.sqlite3 delete <credential-
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 enroll alice <credential-id> --new-vault phone.sqlite3
 python -m quantumkey.authenticator.cli --vault phone.sqlite3 revoke alice <lost-credential-id> --with <phone-credential-id>
 python -m quantumkey.authenticator.cli --vault phone.sqlite3 devices alice
-python -m quantumkey.authenticator.cli --vault vault.sqlite3 enroll alice <credential-id> --new-vault backup.sqlite3 --recovery   # offline; cannot log in
+python -m quantumkey.authenticator.cli --vault vault.sqlite3 enroll alice <credential-id> --new-vault backup.sqlite3 --recovery   # offline; cannot log in; its changes wait 72 h
+python -m quantumkey.authenticator.cli --vault vault.sqlite3 veto alice <change-id>                 # cancel a pending change (see devices)
+python -m quantumkey.authenticator.cli --vault vault.sqlite3 register alice --invite <invite> --quorum 2   # account changes need 2 devices
+python -m quantumkey.authenticator.cli --vault vault.sqlite3 revoke alice <id> --with <own-id> --cosign-vault phone.sqlite3
 python -m quantumkey.bench --iterations 20
 python -m quantumkey.authenticator.calibrate --target-ms 250 500   # Argon2id parameters for a target unlock time
 ```
