@@ -1,6 +1,6 @@
 # Plan: delayed changes with veto, quorum policies, and a formal model
 
-**Date:** 2026-11-13. **Branch:** `account-safety`. **Closes:** T-19 (one device removes the others), T-20 (stolen recovery vault), B-03 (no formal analysis).
+**Date:** 2026-11-13. **Branch:** `account-safety`. **Status:** Done: every step below is implemented and its acceptance check passes. **Closes:** T-19 (one device removes the others), T-20 (stolen recovery vault), B-03 (no formal analysis).
 
 ## Goal
 
@@ -30,7 +30,7 @@ Make account changes safe against a single compromised device and against a stol
 
 **Consequence.** If every login device has `quorum >= 2`, no single device can change the account. A lost device among two is replaced through the recovery credential, which acts alone but only after its delay, under veto.
 
-**Protocol.** The canonical message is unchanged. Co-signers use the existing structured `enroll` and `revoke` requests, so the signer and the virtual token enforce their policies as before. Completion bodies gain an optional `cosignatures: [{credential_id, signature}]` (at most 8, distinct).
+**Protocol.** The canonical message is unchanged. Co-signers use the existing structured `enroll` and `revoke` requests, so the signer and the virtual token enforce their policies as before. Completion bodies gain an optional `cosignatures: [{credential_id, signature}]` (at most 7, distinct: with the authorizer that is 8 signers, and with ML-DSA-87 a full body stays under the 64 KiB request cap).
 
 ## Part C — Formal model (closes B-03)
 
