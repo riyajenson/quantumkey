@@ -28,6 +28,9 @@ class AuthClient:
     def __init__(self, http: Any, rp_id: str) -> None:
         self.http = http
         self.rp_id = rp_id
+        # The server's answer to the last enroll or revoke: whether it applied
+        # now or is pending (with change_id and effective_at).
+        self.last_change: dict | None = None
 
     def _post(self, path: str, body: dict, token: str | None = None) -> dict:
         if token is None:
@@ -111,6 +114,32 @@ class AuthClient:
         """The session's account credentials (read-only)."""
         return self._get("/auth/credentials", token)["credentials"]
 
+    def pending_changes(self, token: str) -> list[dict]:
+        """The session's account changes waiting for their delay (read-only)."""
+        return self._get("/auth/credentials", token)["pending_changes"]
+
+    def veto(self, username: str, authorizer_id: str, signer: Signer, change_id: str) -> str:
+        """Cancel a pending change of the account (plan A4)."""
+        started = self._post(
+            "/auth/veto/start", {"username": username, "credential_id": authorizer_id}
+        )
+        request = SignRequest(
+            operation=Operation.VETO,
+            rp_id=started["rp_id"],
+            transaction_id=started["transaction_id"],
+            challenge=crypto.b64d(started["challenge"]),
+            veto_change=change_id,
+        )
+        result = self._post(
+            "/auth/veto/complete",
+            {
+                "transaction_id": started["transaction_id"],
+                "change_id": change_id,
+                "signature": crypto.b64e(signer.sign(authorizer_id, request)),
+            },
+        )
+        return result["change_id"]
+
     def logout(self, token: str) -> None:
         self._post("/auth/logout", {}, token)
 
@@ -170,6 +199,7 @@ class AuthClient:
                 "signature": crypto.b64e(signature),
             },
         )
+        self.last_change = result
         return result["credential_id"]
 
     def _add_credential(
@@ -198,7 +228,7 @@ class AuthClient:
             authorizer_id, self._request(operation, started, target)
         )
         new_signature = new_signer.sign(new_id, self._request(Operation.REGISTER, started))
-        self._post(
+        self.last_change = self._post(
             f"/auth/{route}/complete",
             {
                 "transaction_id": started["transaction_id"],

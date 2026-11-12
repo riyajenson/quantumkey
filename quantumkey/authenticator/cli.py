@@ -8,6 +8,7 @@
     python -m quantumkey.authenticator.cli --vault vault.sqlite3 enroll alice <credential-id> --new-vault phone.sqlite3
     python -m quantumkey.authenticator.cli --vault phone.sqlite3 revoke alice <lost-id> --with <credential-id>
     python -m quantumkey.authenticator.cli --vault phone.sqlite3 devices alice
+    python -m quantumkey.authenticator.cli --vault phone.sqlite3 veto alice <change-id>
     python -m quantumkey.authenticator.cli --vault vault.sqlite3 change-pin [--time-cost 3 --memory-kib 65536]
 
 The invite comes from the server operator (`python -m quantumkey.server.admin invite alice`).
@@ -26,6 +27,7 @@ import argparse
 import getpass
 import os
 import sys
+from datetime import datetime, timezone
 
 import httpx
 
@@ -49,6 +51,17 @@ def _new_pin() -> str:
     if first != getpass.getpass("Repeat new PIN: "):
         raise VaultError("the new PINs do not match")
     return first
+
+
+def _when(timestamp: float) -> str:
+    return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _pending(change: dict | None) -> str:
+    """'; pending until <time>, change <id>' for a delayed change, else ''."""
+    if not change or change.get("status") != "pending":
+        return ""
+    return f"; pending until {_when(change['effective_at'])}, change {change['change_id']}"
 
 
 def _own_credential(args: argparse.Namespace, signer: SoftwareSigner) -> str | None:
@@ -90,6 +103,10 @@ def main(argv: list[str] | None = None) -> int:
         "--recovery", action="store_true",
         help="a recovery credential: may enroll and revoke, never log in; keep it offline",
     )
+    enroll.add_argument(
+        "--delay-hours", type=float, default=72.0,
+        help="with --recovery: how long its changes wait, open to veto (default 72)",
+    )
     revoke = commands.add_parser(
         "revoke", help="revoke a credential of the account, authorized by one in this vault"
     )
@@ -97,6 +114,10 @@ def main(argv: list[str] | None = None) -> int:
     revoke.add_argument("target_id", help="the credential to revoke")
     revoke.add_argument("--with", dest="authorizer_id", required=True,
                         help="the authorizing credential in this vault")
+    veto = commands.add_parser("veto", help="cancel a pending change of the account")
+    veto.add_argument("username")
+    veto.add_argument("change_id")
+    veto.add_argument("--with", dest="credential_id", help="vetoing credential in this vault")
     devices = commands.add_parser("devices", help="list the account's credentials")
     devices.add_argument("username")
     devices.add_argument("--credential-id", help="credential in this vault to sign in with")
@@ -152,21 +173,42 @@ def main(argv: list[str] | None = None) -> int:
                             f"{c['credential_id']}\t{c['status']}\t{c['algorithm']}\t"
                             f"{c['device_id'] or '-'}\t{','.join(c['allowed_ops'])}{mark}"
                         )
+                    pending = client.pending_changes(token)
+                    if pending:
+                        print("pending changes (veto with: veto <username> <change-id>):")
+                    for p in pending:
+                        print(
+                            f"{p['change_id']}\t{p['operation']}\t{p['target_id']}\t"
+                            f"by {p['authorizer_id']}\tat {_when(p['effective_at'])}"
+                        )
                 finally:
                     client.logout(token)
             elif args.command == "enroll":
                 new_signer = SoftwareSigner(args.new_vault, _new_pin())
                 policy = (
-                    Policy(rp_id=args.rp_id, allowed_ops=RECOVERY_OPS) if args.recovery else None
+                    Policy(
+                        rp_id=args.rp_id,
+                        allowed_ops=RECOVERY_OPS,
+                        delay_seconds=round(args.delay_hours * 3600),
+                    )
+                    if args.recovery
+                    else None
                 )
                 new_id = client.enroll(
                     args.username, args.credential_id, signer, new_signer, args.algorithm, policy
                 )
                 kind = " (recovery credential: keep this vault offline)" if args.recovery else ""
-                print(f"enrolled {new_id} in {args.new_vault}{kind}")
+                print(f"enrolled {new_id} in {args.new_vault}{kind}{_pending(client.last_change)}")
             elif args.command == "revoke":
                 client.revoke(args.username, args.authorizer_id, signer, args.target_id)
-                print(f"revoked {args.target_id}")
+                pending = _pending(client.last_change)
+                print(f"revoke of {args.target_id}{pending}" if pending else f"revoked {args.target_id}")
+            elif args.command == "veto":
+                authorizer = _own_credential(args, signer)
+                if authorizer is None:
+                    print("error: this vault holds several credentials; pass --with", file=sys.stderr)
+                    return 1
+                print(f"vetoed {client.veto(args.username, authorizer, signer, args.change_id)}")
             elif args.command == "migrate":
                 with VirtualToken() as token:
                     new_id = client.migrate(

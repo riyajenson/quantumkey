@@ -1,17 +1,27 @@
 """ADR 0009 through the CLI: enroll a second vault, then revoke the first."""
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
 from quantumkey.authenticator import cli
 from quantumkey.authenticator.vault import Vault
 from quantumkey.server.app import create_app
-from tests.helpers import RP_ID, database_url
+from tests.helpers import RP_ID, FakeClock, database_url
+
+
+HOUR = 3600
 
 
 @pytest.fixture
-def app(tmp_path, monkeypatch):
-    app = create_app(database_url(tmp_path), rp_id=RP_ID)
+def clock():
+    return FakeClock(time.time())
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch, clock):
+    app = create_app(database_url(tmp_path), rp_id=RP_ID, clock=clock)
     # The CLI opens httpx.Client(base_url=...); hand it the in-process app instead.
     monkeypatch.setattr(cli.httpx, "Client", lambda **_: TestClient(app))
     return app
@@ -104,8 +114,8 @@ def test_devices_lists_the_accounts_credentials(app, tmp_path, monkeypatch, caps
         assert connection.execute(text("SELECT count(*) FROM sessions")).scalar() == 0
 
 
-def test_recovery_credential_replaces_every_lost_device(app, tmp_path, monkeypatch, capsys):
-    laptop, backup, phone = (str(tmp_path / f"{n}.sqlite3") for n in ("laptop", "backup", "phone"))
+def setup_with_backup(app, tmp_path, monkeypatch, capsys):
+    laptop, backup = str(tmp_path / "laptop.sqlite3"), str(tmp_path / "backup.sqlite3")
     token = app.state.rp.issue_invite("alice")
     _, out, _ = run(monkeypatch, capsys, ["--vault", laptop, "register", "alice", "--invite", token])
     laptop_id = out.split()[-1]
@@ -115,26 +125,65 @@ def test_recovery_credential_replaces_every_lost_device(app, tmp_path, monkeypat
         new_pin="backup-pin",
     )
     assert code == 0, err
-    backup_id = out.split()[1]
-    from quantumkey.authenticator.vault import Vault
+    return laptop, laptop_id, backup, out.split()[1]
 
-    assert set(Vault(backup).get_public(backup_id).policy.allowed_ops) == {"register", "enroll", "revoke"}
+
+def test_recovery_credential_replaces_every_lost_device_after_its_delay(
+    app, clock, tmp_path, monkeypatch, capsys
+):
+    laptop, laptop_id, backup, backup_id = setup_with_backup(app, tmp_path, monkeypatch, capsys)
+    policy = Vault(backup).get_public(backup_id).policy
+    assert set(policy.allowed_ops) == {"register", "enroll", "revoke"}
+    assert policy.delay_seconds == 72 * HOUR
 
     # The recovery credential cannot be used to sign in.
     code, _, err = run(monkeypatch, capsys, ["--vault", backup, "login", "alice"], pin="backup-pin")
     assert code == 1 and "not allowed" in err
 
-    # The laptop is lost: the backup enrolls a new phone and revokes the laptop.
+    # The laptop is lost: the backup enrolls a new phone and revokes the laptop,
+    # both pending for 72 hours.
+    phone = str(tmp_path / "phone.sqlite3")
     code, out, err = run(
         monkeypatch, capsys,
         ["--vault", backup, "enroll", "alice", backup_id, "--new-vault", phone],
         pin="backup-pin", new_pin="phone-pin",
     )
-    assert code == 0, err
-    code, _, err = run(
+    assert code == 0 and "pending until" in out, err
+    code, out, err = run(
         monkeypatch, capsys,
         ["--vault", backup, "revoke", "alice", laptop_id, "--with", backup_id], pin="backup-pin",
     )
-    assert code == 0, err
+    assert code == 0 and "pending until" in out, err
+    code, _, _ = run(monkeypatch, capsys, ["--vault", phone, "login", "alice"], pin="phone-pin")
+    assert code == 1  # not yet
+
+    clock.now += 72 * HOUR
     code, out, err = run(monkeypatch, capsys, ["--vault", phone, "login", "alice"], pin="phone-pin")
     assert (code, out.strip()) == (0, "login ok"), err
+    code, _, _ = run(monkeypatch, capsys, ["--vault", laptop, "login", "alice"])
+    assert code == 1
+
+
+def test_the_owner_vetoes_a_stolen_backup(app, clock, tmp_path, monkeypatch, capsys):
+    laptop, laptop_id, backup, backup_id = setup_with_backup(app, tmp_path, monkeypatch, capsys)
+    thief_phone = str(tmp_path / "thief.sqlite3")
+    code, out, err = run(
+        monkeypatch, capsys,
+        ["--vault", backup, "enroll", "alice", backup_id, "--new-vault", thief_phone],
+        pin="backup-pin", new_pin="thief-pin",
+    )
+    assert code == 0, err
+    change_id = out.split("change ")[-1].strip()
+
+    # The owner sees the pending change from the laptop and vetoes it.
+    code, out, err = run(monkeypatch, capsys, ["--vault", laptop, "devices", "alice"])
+    assert code == 0 and change_id in out and "enroll" in out, err
+    code, out, err = run(monkeypatch, capsys, ["--vault", laptop, "veto", "alice", change_id])
+    assert (code, out.strip()) == (0, f"vetoed {change_id}"), err
+
+    clock.now += 72 * HOUR
+    code, _, _ = run(monkeypatch, capsys, ["--vault", thief_phone, "login", "alice"], pin="thief-pin")
+    assert code == 1
+    code, out, _ = run(monkeypatch, capsys, ["--vault", laptop, "login", "alice"])
+    assert (code, out.strip()) == (0, "login ok")
+
