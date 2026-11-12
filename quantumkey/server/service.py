@@ -29,6 +29,7 @@ from quantumkey.server.models import (
     Challenge,
     Credential,
     EnrollmentInvite,
+    PendingChange,
     User,
 )
 
@@ -46,6 +47,16 @@ class ProtocolError(Exception):
         super().__init__(code)
         self.code = code
         self.status = status
+
+
+@dataclass(frozen=True)
+class ChangeResult:
+    """Outcome of an enroll or revoke: applied now, or pending until `effective_at`."""
+
+    credential_id: str
+    status: str  # active | revoked | pending
+    change_id: str | None = None
+    effective_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -312,6 +323,7 @@ class RelyingParty:
         return credential
 
     def login_start(self, username: str, credential_id: str | None = None) -> Started:
+        self._apply_due()
         with Session(self.engine) as session:
             query = select(Credential).where(
                 Credential.username == username, Credential.status == "active"
@@ -345,6 +357,7 @@ class RelyingParty:
         )
 
     def login_complete(self, transaction_id: str, credential_id: str, signature: bytes) -> str:
+        self._apply_due()
         challenge = self._consume(transaction_id, "login")
         if credential_id != challenge.credential_id:
             raise ProtocolError("credential_mismatch", 400)
@@ -394,6 +407,7 @@ class RelyingParty:
     def account_credentials(self, token: str) -> list[dict]:
         """Every credential of the session's account, oldest first. Read-only: a
         session can see the account but not change it (ADR 0009)."""
+        self._apply_due()
         username, _, _ = self.session_info(token)
         with Session(self.engine) as session:
             rows = session.scalars(
@@ -437,6 +451,7 @@ class RelyingParty:
         self, purpose: str, username: str, credential_id: str, algorithm: str
     ) -> Started:
         """Issue a challenge for an account change that `credential_id` will authorize."""
+        self._apply_due()
         if algorithm not in crypto.ALGORITHMS:
             raise ProtocolError("unsupported_algorithm", 422)
         with Session(self.engine) as session:
@@ -469,7 +484,7 @@ class RelyingParty:
         return self._add_authorized_credential(
             Operation.MIGRATE, transaction_id, new_credential_id, new_public_key,
             new_policy_bytes, old_signature, new_signature, new_device_id,
-        )
+        ).credential_id
 
     def enroll_complete(
         self,
@@ -480,9 +495,9 @@ class RelyingParty:
         authorizer_signature: bytes,
         new_signature: bytes,
         new_device_id: str | None = None,
-    ) -> str:
+    ) -> ChangeResult:
         """Add a credential to the account, authorized by an existing one, which
-        stays active."""
+        stays active. Pending if the authorizer's policy has a delay."""
         return self._add_authorized_credential(
             Operation.ENROLL, transaction_id, new_credential_id, new_public_key,
             new_policy_bytes, authorizer_signature, new_signature, new_device_id,
@@ -498,10 +513,11 @@ class RelyingParty:
         authorizer_signature: bytes,
         new_signature: bytes,
         new_device_id: str | None,
-    ) -> str:
+    ) -> ChangeResult:
         """Verify the authorizer's signature over the new credential's binding and
         the new key's proof of possession, then add the new credential. Migration
         also revokes the authorizer, in the same transaction."""
+        self._apply_due()
         self._check_ids(new_credential_id)
         if new_device_id is not None:
             self._check_ids(new_device_id)
@@ -526,6 +542,10 @@ class RelyingParty:
                 authorizer_signature,
             )
             authorizer_id, username = authorizer.credential_id, authorizer.username
+            delay = Policy.from_bytes(authorizer.policy).delay_seconds
+        if delay and operation is Operation.MIGRATE:
+            # Migration is immediate, so a delayed credential would skip its delay.
+            raise ProtocolError("policy_violation", 403)
         # The new key proves possession by signing a registration message that
         # carries the same transaction and challenge.
         proof = self._message(
@@ -565,14 +585,20 @@ class RelyingParty:
                         public_key=new_public_key,
                         policy=new_policy_bytes,
                         policy_hash=new_policy.digest(),
-                        status="active",
+                        status="pending" if delay else "active",
                         device_id=new_device_id,
                         created_at=now,
                     )
                 )
+                if delay:
+                    change = self._record_change(
+                        session, username, "enroll", authorizer_id, new_credential_id, now, delay
+                    )
         except IntegrityError as exc:
             raise ProtocolError("already_registered", 409) from exc
-        return new_credential_id
+        if delay:
+            return ChangeResult(new_credential_id, "pending", change, now + delay)
+        return ChangeResult(new_credential_id, "active")
 
     # -- revocation (ADR 0009) --------------------------------------------------------
 
@@ -581,10 +607,13 @@ class RelyingParty:
             "revoke", username, authorizer_id, crypto.DEFAULT_ALGORITHM
         )
 
-    def revoke_complete(self, transaction_id: str, target_id: str, signature: bytes) -> str:
+    def revoke_complete(
+        self, transaction_id: str, target_id: str, signature: bytes
+    ) -> ChangeResult:
         """Revoke `target_id`, authorized by the credential the challenge was
         issued to. The target must be an active credential of the same account
-        and must not be its last one."""
+        and must not be its last one. Pending if the authorizer has a delay."""
+        self._apply_due()
         self._check_ids(target_id)
         challenge = self._consume(transaction_id, "revoke")
         with Session(self.engine) as session:
@@ -600,14 +629,14 @@ class RelyingParty:
             )
             valid = crypto.verify(authorizer.algorithm, authorizer.public_key, message, signature)
             authorizer_id, username = authorizer.credential_id, authorizer.username
+            delay = Policy.from_bytes(authorizer.policy).delay_seconds
         if not valid:
             raise ProtocolError("invalid_signature", 401)
+        now = self.clock()
         with Session(self.engine) as session, session.begin():
             # Lock the account first, so concurrent revocations are serialized
             # and cannot together remove every active credential.
-            session.execute(
-                update(User).where(User.username == username).values(username=User.username)
-            )
+            self._lock_account(session, username)
 
             def active(credential_id: str) -> bool:
                 credential = session.get(Credential, credential_id)
@@ -627,17 +656,130 @@ class RelyingParty:
             )
             if remaining <= 1:
                 raise ProtocolError("last_credential", 409)
-            session.execute(
-                update(Credential)
-                .where(Credential.credential_id == target_id)
-                .values(status="revoked")
+            if delay:
+                change = self._record_change(
+                    session, username, "revoke", authorizer_id, target_id, now, delay
+                )
+                return ChangeResult(target_id, "pending", change, now + delay)
+            self._revoke(session, target_id)
+        return ChangeResult(target_id, "revoked")
+
+    # -- pending changes (plan A3) ------------------------------------------------------
+
+    @staticmethod
+    def _lock_account(session: Session, username: str) -> None:
+        """Serialize account changes: concurrent requests wait for this row."""
+        session.execute(
+            update(User).where(User.username == username).values(username=User.username)
+        )
+
+    @staticmethod
+    def _revoke(session: Session, credential_id: str) -> None:
+        session.execute(
+            update(Credential)
+            .where(Credential.credential_id == credential_id)
+            .values(status="revoked")
+        )
+        session.execute(delete(AuthSession).where(AuthSession.credential_id == credential_id))
+
+    @staticmethod
+    def _record_change(
+        session: Session, username: str, operation: str, authorizer_id: str, target_id: str,
+        now: float, delay: int,
+    ) -> str:
+        change_id = "chg-" + secrets.token_hex(8)
+        session.add(
+            PendingChange(
+                change_id=change_id,
+                username=username,
+                operation=operation,
+                authorizer_id=authorizer_id,
+                target_id=target_id,
+                status="pending",
+                effective_at=now + delay,
+                created_at=now,
             )
-            session.execute(delete(AuthSession).where(AuthSession.credential_id == target_id))
-        return target_id
+        )
+        return change_id
+
+    def _apply_due(self) -> None:
+        """Apply every pending change whose time has come, oldest first."""
+        now = self.clock()
+        with Session(self.engine) as session:
+            due = session.scalars(
+                select(PendingChange.change_id)
+                .where(PendingChange.status == "pending", PendingChange.effective_at <= now)
+                .order_by(PendingChange.effective_at, PendingChange.created_at)
+            ).all()
+        for change_id in due:
+            self._apply_change(change_id, now)
+
+    def _apply_change(self, change_id: str, now: float) -> None:
+        with Session(self.engine) as session, session.begin():
+            change = session.get(PendingChange, change_id)
+            self._lock_account(session, change.username)
+            session.refresh(change)
+            if change.status != "pending":
+                return  # applied or vetoed while we waited for the lock
+
+            def active(credential_id: str) -> bool:
+                credential = session.get(Credential, credential_id)
+                return (
+                    credential is not None
+                    and credential.username == change.username
+                    and credential.status == "active"
+                )
+
+            outcome = "failed"
+            if active(change.authorizer_id):
+                if change.operation == "enroll":
+                    new = session.get(Credential, change.target_id)
+                    if new is not None and new.status == "pending":
+                        new.status = "active"
+                        outcome = "applied"
+                elif active(change.target_id):
+                    remaining = session.scalar(
+                        select(func.count())
+                        .select_from(Credential)
+                        .where(
+                            Credential.username == change.username, Credential.status == "active"
+                        )
+                    )
+                    if remaining > 1:
+                        self._revoke(session, change.target_id)
+                        outcome = "applied"
+            if outcome == "failed" and change.operation == "enroll":
+                new = session.get(Credential, change.target_id)
+                if new is not None and new.status == "pending":
+                    new.status = "cancelled"
+            change.status = outcome
+            change.resolved_at = now
+
+    def account_pending_changes(self, token: str) -> list[dict]:
+        """The session's account's pending changes, soonest first."""
+        self._apply_due()
+        username, _, _ = self.session_info(token)
+        with Session(self.engine) as session:
+            rows = session.scalars(
+                select(PendingChange)
+                .where(PendingChange.username == username, PendingChange.status == "pending")
+                .order_by(PendingChange.effective_at, PendingChange.created_at)
+            ).all()
+            return [
+                {
+                    "change_id": c.change_id,
+                    "operation": c.operation,
+                    "authorizer_id": c.authorizer_id,
+                    "target_id": c.target_id,
+                    "effective_at": c.effective_at,
+                }
+                for c in rows
+            ]
 
     # -- inspection ----------------------------------------------------------------
 
     def credential_status(self, credential_id: str) -> tuple[str, str | None, str | None]:
+        self._apply_due()
         with Session(self.engine) as session:
             credential = session.get(Credential, credential_id)
             if credential is None:

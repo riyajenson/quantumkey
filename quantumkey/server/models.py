@@ -72,3 +72,20 @@ class AuthSession(Base):
     credential_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     expires_at: Mapped[float] = mapped_column(Float, nullable=False, index=True)
     created_at: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class PendingChange(Base):
+    """An enroll or revoke signed by a credential with a delay (plan A3). It takes
+    effect at `effective_at` unless vetoed first; the rules are checked again then."""
+
+    __tablename__ = "pending_changes"
+
+    change_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    operation: Mapped[str] = mapped_column(String(16), nullable=False)  # enroll | revoke
+    authorizer_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)  # pending|applied|vetoed|failed
+    effective_at: Mapped[float] = mapped_column(Float, nullable=False, index=True)
+    created_at: Mapped[float] = mapped_column(Float, nullable=False)
+    resolved_at: Mapped[float | None] = mapped_column(Float, nullable=True)

@@ -18,6 +18,7 @@ from quantumkey import crypto
 from quantumkey.server.limits import RateLimiter, RequestGuard
 from quantumkey.server.service import (
     PROTOCOL_VERSION,
+    ChangeResult,
     ProtocolError,
     RelyingParty,
     Started,
@@ -126,6 +127,14 @@ def _decode(value: str) -> bytes:
         raise ProtocolError("invalid_encoding", 422) from exc
 
 
+def _change(result: ChangeResult) -> dict:
+    body = {"credential_id": result.credential_id, "status": result.status}
+    if result.change_id is not None:
+        body["change_id"] = result.change_id
+        body["effective_at"] = result.effective_at
+    return body
+
+
 def _started(rp: RelyingParty, operation: str, started: Started) -> dict:
     body = {
         "protocol_version": PROTOCOL_VERSION,
@@ -201,7 +210,11 @@ def create_app(
 
     @app.get("/auth/credentials")
     def account_credentials(authorization: Annotated[str | None, Header()] = None) -> dict:
-        return {"credentials": rp.account_credentials(_bearer(authorization))}
+        token = _bearer(authorization)
+        return {
+            "credentials": rp.account_credentials(token),
+            "pending_changes": rp.account_pending_changes(token),
+        }
 
     @app.post("/auth/logout")
     def logout(_: Empty, authorization: Annotated[str | None, Header()] = None) -> dict:
@@ -235,16 +248,17 @@ def create_app(
 
     @app.post("/auth/enroll/complete")
     def enroll_complete(body: EnrollComplete) -> dict:
-        new_id = rp.enroll_complete(
-            body.transaction_id,
-            body.new_credential_id,
-            _decode(body.new_public_key),
-            _decode(body.new_policy),
-            _decode(body.authorizer_signature),
-            _decode(body.new_signature),
-            body.new_device_id,
+        return _change(
+            rp.enroll_complete(
+                body.transaction_id,
+                body.new_credential_id,
+                _decode(body.new_public_key),
+                _decode(body.new_policy),
+                _decode(body.authorizer_signature),
+                _decode(body.new_signature),
+                body.new_device_id,
+            )
         )
-        return {"credential_id": new_id, "status": "active"}
 
     @app.post("/auth/revoke/start")
     def revoke_start(body: RevokeStart) -> dict:
@@ -252,10 +266,11 @@ def create_app(
 
     @app.post("/auth/revoke/complete")
     def revoke_complete(body: RevokeComplete) -> dict:
-        target = rp.revoke_complete(
-            body.transaction_id, body.target_credential_id, _decode(body.signature)
+        return _change(
+            rp.revoke_complete(
+                body.transaction_id, body.target_credential_id, _decode(body.signature)
+            )
         )
-        return {"credential_id": target, "status": "revoked"}
 
     @app.get("/credentials/{credential_id}")
     def credential_status(credential_id: str) -> dict:
