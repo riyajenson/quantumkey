@@ -104,3 +104,91 @@ def test_a_session_sees_pending_changes(client, clock):
         }
     ]
     assert {c["credential_id"]: c["status"] for c in listed["credentials"]}[phone.credential_id] == "pending"
+
+
+# -- veto (plan A4) ------------------------------------------------------------------
+
+
+def veto(client, username, authorizer, change_id, signed_change=None):
+    from quantumkey import crypto
+    from quantumkey.protocol.message import Operation
+    from quantumkey.protocol.migration import veto_binding
+    from tests.helpers import message
+
+    started = client.post(
+        "/auth/veto/start", json={"username": username, "credential_id": authorizer.credential_id}
+    )
+    if started.status_code != 200:
+        return started
+    started = started.json()
+    binding = veto_binding(signed_change if signed_change is not None else change_id)
+    signature = crypto.sign(
+        authorizer.algorithm, authorizer.private_key,
+        message(Operation.VETO, started, authorizer, extra=binding),
+    )
+    return client.post(
+        "/auth/veto/complete",
+        json={
+            "transaction_id": started["transaction_id"],
+            "change_id": change_id,
+            "signature": crypto.b64e(signature),
+        },
+    )
+
+
+def test_a_daily_device_vetoes_a_thiefs_enrollment(client, clock):
+    daily, backup = account_with_backup(client)
+    thief_device, response = enroll(client, "alice", backup)
+    change_id = response.json()["change_id"]
+    response = veto(client, "alice", daily, change_id)
+    assert (response.status_code, response.json()) == (200, {"change_id": change_id, "status": "vetoed"})
+    assert status(client, thief_device) == "cancelled"
+    clock.now += DAY
+    assert status(client, thief_device) == "cancelled" and not can_login(client, "alice", thief_device)
+
+
+def test_a_daily_device_vetoes_its_own_revocation(client, clock):
+    daily, backup = account_with_backup(client)
+    change_id = revoke(client, "alice", backup, daily.credential_id).json()["change_id"]
+    assert veto(client, "alice", daily, change_id).status_code == 200
+    clock.now += DAY
+    assert status(client, daily) == "active" and can_login(client, "alice", daily)
+
+
+def test_a_veto_after_the_change_took_effect_is_too_late(client, clock):
+    daily, backup = account_with_backup(client)
+    phone, response = enroll(client, "alice", backup)
+    clock.now += DAY
+    response = veto(client, "alice", daily, response.json()["change_id"])
+    assert (response.status_code, response.json()) == (404, {"error": "unknown_change"})
+    assert status(client, phone) == "active"
+
+
+def test_a_change_can_be_vetoed_only_once(client):
+    daily, backup = account_with_backup(client)
+    _, response = enroll(client, "alice", backup)
+    change_id = response.json()["change_id"]
+    assert veto(client, "alice", daily, change_id).status_code == 200
+    assert veto(client, "alice", daily, change_id).status_code == 404
+
+
+def test_another_accounts_credential_cannot_veto(client):
+    _, backup = account_with_backup(client, "alice")
+    bob = register(client, "bob")
+    _, response = enroll(client, "alice", backup)
+    assert veto(client, "bob", bob, response.json()["change_id"]).status_code == 404
+
+
+def test_a_veto_signature_is_bound_to_its_change(client):
+    daily, backup = account_with_backup(client)
+    _, first = enroll(client, "alice", backup)
+    _, second = enroll(client, "alice", backup)
+    response = veto(client, "alice", daily, second.json()["change_id"], signed_change=first.json()["change_id"])
+    assert (response.status_code, response.json()) == (401, {"error": "invalid_signature"})
+
+
+def test_the_recovery_policy_cannot_veto(client):
+    _, backup = account_with_backup(client)
+    _, response = enroll(client, "alice", backup)
+    response = veto(client, "alice", backup, response.json()["change_id"])
+    assert (response.status_code, response.json()) == (403, {"error": "policy_violation"})

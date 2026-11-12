@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from quantumkey import crypto
 from quantumkey.protocol.message import Operation, SignedMessage
-from quantumkey.protocol.migration import migration_binding, revocation_binding
+from quantumkey.protocol.migration import migration_binding, revocation_binding, veto_binding
 from quantumkey.protocol.policy import Policy, PolicyError
 from quantumkey.server.models import (
     AuthSession,
@@ -754,6 +754,45 @@ class RelyingParty:
                     new.status = "cancelled"
             change.status = outcome
             change.resolved_at = now
+
+    def veto_start(self, username: str, authorizer_id: str) -> Started:
+        return self._start_account_change("veto", username, authorizer_id, crypto.DEFAULT_ALGORITHM)
+
+    def veto_complete(self, transaction_id: str, change_id: str, signature: bytes) -> str:
+        """Cancel a pending change of the authorizer's account. One signature and
+        no delay: cancelling is always safe. Unknown, other-account, applied and
+        already-vetoed changes all fail identically."""
+        self._apply_due()  # a change whose time has come is applied, not vetoed
+        self._check_ids(change_id)
+        challenge = self._consume(transaction_id, "veto")
+        with Session(self.engine) as session:
+            authorizer = self._active_credential(session, challenge.credential_id)
+            self._enforce_server_policy(authorizer, Operation.VETO)
+            message = self._message(
+                Operation.VETO,
+                challenge,
+                authorizer.credential_id,
+                authorizer.algorithm,
+                authorizer.policy_hash,
+                extra=veto_binding(change_id),
+            )
+            valid = crypto.verify(authorizer.algorithm, authorizer.public_key, message, signature)
+            username = authorizer.username
+        if not valid:
+            raise ProtocolError("invalid_signature", 401)
+        now = self.clock()
+        with Session(self.engine) as session, session.begin():
+            self._lock_account(session, username)
+            change = session.get(PendingChange, change_id)
+            if change is None or change.username != username or change.status != "pending":
+                raise ProtocolError("unknown_change", 404)
+            change.status = "vetoed"
+            change.resolved_at = now
+            if change.operation == "enroll":
+                new = session.get(Credential, change.target_id)
+                if new is not None and new.status == "pending":
+                    new.status = "cancelled"
+        return change_id
 
     def account_pending_changes(self, token: str) -> list[dict]:
         """The session's account's pending changes, soonest first."""

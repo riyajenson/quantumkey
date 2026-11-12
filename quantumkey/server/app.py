@@ -111,6 +111,17 @@ class RevokeComplete(_Body):
     signature: Blob
 
 
+class VetoStart(_Body):
+    username: Ident
+    credential_id: Ident  # the vetoing credential
+
+
+class VetoComplete(_Body):
+    transaction_id: Ident
+    change_id: Ident
+    signature: Blob
+
+
 def _bearer(authorization: str | None) -> str:
     """The token from `Authorization: Bearer <token>`; anything else is treated
     like an unknown token."""
@@ -271,6 +282,15 @@ def create_app(
                 body.transaction_id, body.target_credential_id, _decode(body.signature)
             )
         )
+
+    @app.post("/auth/veto/start")
+    def veto_start(body: VetoStart) -> dict:
+        return _started(rp, "veto", rp.veto_start(body.username, body.credential_id))
+
+    @app.post("/auth/veto/complete")
+    def veto_complete(body: VetoComplete) -> dict:
+        change_id = rp.veto_complete(body.transaction_id, body.change_id, _decode(body.signature))
+        return {"change_id": change_id, "status": "vetoed"}
 
     @app.get("/credentials/{credential_id}")
     def credential_status(credential_id: str) -> dict:
