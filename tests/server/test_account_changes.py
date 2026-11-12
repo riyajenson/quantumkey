@@ -302,7 +302,9 @@ def test_a_session_lists_the_accounts_credentials(client):
     assert set(listed[0]) == {
         "credential_id", "status", "algorithm", "device_id", "allowed_ops", "created_at", "replaced_by"
     }
-    assert set(listed[0]["allowed_ops"]) == {"register", "login", "migrate", "enroll", "revoke"}
+    assert set(listed[0]["allowed_ops"]) == {
+        "register", "login", "migrate", "enroll", "revoke", "veto"
+    }
 
 
 def test_listing_shows_only_the_sessions_account(client):
