@@ -26,7 +26,11 @@ Adding and revoking credentials are signed operations of an existing credential 
 
 **Recovery credentials.** The same mechanism gives policy-scoped recovery: a credential enrolled with the policy `register`, `enroll`, `revoke` (`cli enroll --recovery`) can never log in or migrate, but kept offline it can enroll a new device and revoke every lost one. The server never picks it as a default login (`test_recovery_credential_replaces_every_lost_device`).
 
-**Boundary of the claim.** Enrolled devices are peers. Any device whose policy allows `revoke` can remove the others, so the account is as strong as its weakest such device.
+**Quorum and delayed recovery (ADR 0010).** Two policy fields close the gaps this contribution first left open. `quorum` makes enroll and revoke need several distinct devices: independent ML-DSA signatures over the same canonical message, counted by the server, which gives k-of-n account authorization without threshold ML-DSA (a research problem in its own right). `delay_seconds` turns a recovery credential's changes into pending changes that any remaining device can `veto` within the delay (72 hours by default), so a stolen backup no longer means a lost account. Both fields are omitted from the canonical policy when unset, so every earlier credential keeps its policy hash.
+
+**Formal analysis.** A Tamarin model (`docs/formal/`) proves, under an ideal-signature assumption and a Dolev-Yao adversary who may compromise devices: login agreement and single use; enrollment authorization and proof of possession; that a quorum-2 revocation needs two distinct devices' signatures over the same target; veto authorization; and that a recovery credential never logs in. A mutant negative control shows the proofs are not vacuous: dropping any one server check lets Tamarin find an attack.
+
+**Boundary of the claim.** Quorum constrains only devices whose policy sets it: a quorum-1 device can still act alone. Delays and quorum are enforced by the relying party, not the signers. The proofs cover signature binding, not timing, counting or the byte encoding, which the tests cover.
 
 ### Evaluation (first numbers)
 
@@ -83,15 +87,15 @@ ML-DSA in FIDO2/WebAuthn is therefore **not** a novelty claim. The three contrib
 - No TLS and no account recovery once every enrolled device is lost. Server rate limits are per process. First registration needs an operator-issued invite, which is a bearer token.
 - Server-side policy checks cover relying party, operations and expiry only.
 - Developed on Windows x64 with a Debug-configured liboqs 0.16.0 build that prints a constant-time warning. CI runs the suite on Linux with a Release build and PostgreSQL 17, and that log contains no such warning; absence of the warning is not a constant-time verification. macOS is untested; benchmarks are small (20 iterations on a shared CI VM) and not release numbers.
-- The protocol is a custom, WebAuthn-inspired design, not WebAuthn/CTAP compatible. Its message encoding and migration protocol have had no formal analysis or independent review.
+- The protocol is a custom, WebAuthn-inspired design, not WebAuthn/CTAP compatible. Its signature binding is proved in Tamarin (`docs/formal/`); the byte encoding, timing and counting are tested, not proved, and there has been no independent review.
 
 ## Ideas to explore next (your choice)
 
-1. **Formal model.** Model the canonical message, challenge lifecycle and migration in Tamarin or ProVerif and prove no cross-operation or cross-relying-party replay. This is the strongest way to turn the candidate contributions into a defensible result.
+1. ~~**Formal model.**~~ Built (`docs/formal/`, 11 lemmas). Next: model quorum k and the delay/veto race explicitly.
 2. **Real token.** Port the framed protocol to a Raspberry Pi Pico or STM32 using a vetted embedded ML-DSA implementation (PQClean or pqm4); measure peak RAM and signing latency (experiment E-06).
 3. ~~**Recovery credential.**~~ Built (Contribution 4): an enrolled credential limited to `register`, `enroll` and `revoke`.
 4. **Server-required minimum policy.** The relying party refuses credentials whose policy is weaker than its own (for example a rate cap above N), making policy a verifiable enrollment attribute.
-5. **Split authorization.** Require both a software and a token signature for sensitive operations (2-of-2).
+5. ~~**Split authorization.**~~ Built as quorum policies (ADR 0010): for example a software and a token credential, each with `quorum: 2`.
 6. **Hybrid signatures.** Add an Ed25519 signature next to ML-DSA in the canonical message and measure the cost.
 7. **Credential transparency log.** An append-only hash chain of registrations, migrations and revocations so users can detect a substituted credential.
 8. **WebAuthn bridge.** Map credentials to the COSE identifiers requested by the IETF draft and test against a WebAuthn test harness.
