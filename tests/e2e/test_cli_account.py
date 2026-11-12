@@ -187,3 +187,35 @@ def test_the_owner_vetoes_a_stolen_backup(app, clock, tmp_path, monkeypatch, cap
     code, out, _ = run(monkeypatch, capsys, ["--vault", laptop, "login", "alice"])
     assert (code, out.strip()) == (0, "login ok")
 
+
+
+def test_quorum_two_devices_act_together(app, tmp_path, monkeypatch, capsys):
+    laptop, phone, tablet = (str(tmp_path / f"{n}.sqlite3") for n in ("laptop", "phone", "tablet"))
+    monkeypatch.setenv("QK_COSIGN_PIN", "2222")
+    token = app.state.rp.issue_invite("alice")
+    _, out, _ = run(monkeypatch, capsys, ["--vault", laptop, "register", "alice", "--invite", token, "--quorum", "2"])
+    laptop_id = out.split()[-1]
+    code, out, err = run(
+        monkeypatch, capsys,
+        ["--vault", laptop, "enroll", "alice", laptop_id, "--new-vault", phone, "--quorum", "2"], new_pin="2222",
+    )
+    assert code == 0, err  # one active credential: the laptop alone is enough
+    code, _, err = run(
+        monkeypatch, capsys,
+        ["--vault", laptop, "enroll", "alice", laptop_id, "--new-vault", tablet], new_pin="3333",
+    )
+    assert code == 1 and "quorum_not_met" in err
+    code, out, err = run(
+        monkeypatch, capsys,
+        ["--vault", laptop, "enroll", "alice", laptop_id, "--new-vault", tablet, "--cosign-vault", phone],
+        new_pin="3333",
+    )
+    assert code == 0, err
+    tablet_id = out.split()[1]
+    code, _, err = run(monkeypatch, capsys, ["--vault", laptop, "revoke", "alice", tablet_id, "--with", laptop_id])
+    assert code == 1 and "quorum_not_met" in err
+    code, out, err = run(
+        monkeypatch, capsys,
+        ["--vault", laptop, "revoke", "alice", tablet_id, "--with", laptop_id, "--cosign-vault", phone],
+    )
+    assert (code, out.strip()) == (0, f"revoked {tablet_id}"), err

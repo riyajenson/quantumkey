@@ -55,3 +55,17 @@ def test_token_refuses_to_revoke_when_its_policy_does_not_allow_it(http, softwar
         with pytest.raises(SigningRefused, match="not allowed"):
             client.revoke("alice", key, token, laptop)
     assert http.get(f"/credentials/{laptop}").json()["status"] == "active"
+
+
+def test_a_virtual_token_co_signs_to_meet_the_quorum(http, software):
+    client = AuthClient(http, RP_ID)
+    quorum = Policy(rp_id=RP_ID, quorum=2)
+    laptop = client.register("alice", software, policy=quorum, invite=invite(http, "alice"))
+    with VirtualToken() as token, VirtualToken() as tablet:
+        key = client.enroll("alice", laptop, software, token, policy=quorum)  # one active: alone is enough
+        with pytest.raises(ServerRejected) as error:
+            client.enroll("alice", laptop, software, tablet)
+        assert error.value.code == "quorum_not_met"
+        third = client.enroll("alice", laptop, software, tablet, cosigners=[(key, token)])
+        assert client.revoke("alice", laptop, software, third, cosigners=[(key, token)]) == third
+        assert http.get(f"/credentials/{third}").json()["status"] == "revoked"

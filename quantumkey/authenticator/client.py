@@ -5,7 +5,7 @@ tests can inject a Starlette TestClient and the CLI can inject httpx.Client."""
 from __future__ import annotations
 
 import secrets
-from typing import Any
+from typing import Any, Sequence
 
 from quantumkey import crypto
 from quantumkey.authenticator.core import MigrationTarget, SignRequest, Signer
@@ -22,6 +22,18 @@ class ServerRejected(Exception):
 
 def new_credential_id() -> str:
     return "qk-" + secrets.token_hex(8)
+
+
+# (credential id, signer) pairs that co-sign an account change (plan B1).
+CoSigners = Sequence[tuple[str, "Signer"]]
+
+
+def _cosign(cosigners: CoSigners, request: SignRequest) -> list[dict]:
+    """Each co-signer signs the same structured request with its own credential."""
+    return [
+        {"credential_id": credential_id, "signature": crypto.b64e(signer.sign(credential_id, request))}
+        for credential_id, signer in cosigners
+    ]
 
 
 class AuthClient:
@@ -167,16 +179,23 @@ class AuthClient:
         new_signer: Signer,
         algorithm: str = crypto.DEFAULT_ALGORITHM,
         policy: Policy | None = None,
+        cosigners: CoSigners = (),
     ) -> str:
         """Add a credential in `new_signer` to the account, authorized by an
-        existing one, which stays active (ADR 0009)."""
+        existing one, which stays active (ADR 0009), and by `cosigners` when the
+        quorum needs them."""
         return self._add_credential(
             "enroll", Operation.ENROLL, "authorizer_signature",
-            username, authorizer_id, authorizer_signer, new_signer, algorithm, policy,
+            username, authorizer_id, authorizer_signer, new_signer, algorithm, policy, cosigners,
         )
 
     def revoke(
-        self, username: str, authorizer_id: str, authorizer_signer: Signer, target_id: str
+        self,
+        username: str,
+        authorizer_id: str,
+        authorizer_signer: Signer,
+        target_id: str,
+        cosigners: CoSigners = (),
     ) -> str:
         """Revoke `target_id`, authorized by another (or the same) credential of
         the account (ADR 0009)."""
@@ -197,6 +216,7 @@ class AuthClient:
                 "transaction_id": started["transaction_id"],
                 "target_credential_id": target_id,
                 "signature": crypto.b64e(signature),
+                "cosignatures": _cosign(cosigners, request),
             },
         )
         self.last_change = result
@@ -213,6 +233,7 @@ class AuthClient:
         new_signer: Signer,
         algorithm: str,
         policy: Policy | None,
+        cosigners: CoSigners = (),
     ) -> str:
         policy = policy or Policy(rp_id=self.rp_id)
         started = self._post(
@@ -224,9 +245,8 @@ class AuthClient:
         target = MigrationTarget(
             new_id, new_public.algorithm, new_public.public_key, policy.digest()
         )
-        authorizer_signature = authorizer_signer.sign(
-            authorizer_id, self._request(operation, started, target)
-        )
+        request = self._request(operation, started, target)
+        authorizer_signature = authorizer_signer.sign(authorizer_id, request)
         new_signature = new_signer.sign(new_id, self._request(Operation.REGISTER, started))
         self.last_change = self._post(
             f"/auth/{route}/complete",
@@ -238,6 +258,7 @@ class AuthClient:
                 signature_field: crypto.b64e(authorizer_signature),
                 "new_signature": crypto.b64e(new_signature),
                 "new_device_id": new_signer.device_id,
+                **({"cosignatures": _cosign(cosigners, request)} if cosigners else {}),
             },
         )
         return new_id

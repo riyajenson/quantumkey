@@ -64,6 +64,20 @@ def _pending(change: dict | None) -> str:
     return f"; pending until {_when(change['effective_at'])}, change {change['change_id']}"
 
 
+def _cosigners(paths: list[str] | None) -> list[tuple[str, SoftwareSigner]]:
+    """One co-signer per --cosign-vault: the vault's only credential, unlocked
+    with QK_COSIGN_PIN or a prompt."""
+    cosigners = []
+    for path in paths or []:
+        pin = os.environ.get("QK_COSIGN_PIN") or getpass.getpass(f"PIN for {path}: ")
+        signer = SoftwareSigner(path, pin)
+        held = signer.vault.list_credentials()
+        if len(held) != 1:
+            raise VaultError(f"{path} must hold exactly one credential to co-sign")
+        cosigners.append((held[0].credential_id, signer))
+    return cosigners
+
+
 def _own_credential(args: argparse.Namespace, signer: SoftwareSigner) -> str | None:
     """The credential to sign in with: the one named, else this vault's only
     credential (on an enrolled device the account's oldest credential may live
@@ -85,6 +99,10 @@ def main(argv: list[str] | None = None) -> int:
     register.add_argument("username")
     register.add_argument("--invite", required=True, help="one-time invite from the server operator")
     register.add_argument("--algorithm", choices=crypto.ALGORITHMS, default=crypto.DEFAULT_ALGORITHM)
+    register.add_argument(
+        "--quorum", type=int, default=1,
+        help="account changes this credential signs need this many devices (default 1)",
+    )
     login = commands.add_parser("login")
     login.add_argument("username")
     login.add_argument("--credential-id")
@@ -100,6 +118,14 @@ def main(argv: list[str] | None = None) -> int:
     enroll.add_argument("--new-vault", required=True, help="vault for the new credential")
     enroll.add_argument("--algorithm", choices=crypto.ALGORITHMS, default=crypto.DEFAULT_ALGORITHM)
     enroll.add_argument(
+        "--quorum", type=int, default=1,
+        help="account changes the new credential signs need this many devices (default 1)",
+    )
+    enroll.add_argument(
+        "--cosign-vault", action="append",
+        help="vault of another device that co-signs (repeatable; PIN from QK_COSIGN_PIN)",
+    )
+    enroll.add_argument(
         "--recovery", action="store_true",
         help="a recovery credential: may enroll and revoke, never log in; keep it offline",
     )
@@ -114,6 +140,10 @@ def main(argv: list[str] | None = None) -> int:
     revoke.add_argument("target_id", help="the credential to revoke")
     revoke.add_argument("--with", dest="authorizer_id", required=True,
                         help="the authorizing credential in this vault")
+    revoke.add_argument(
+        "--cosign-vault", action="append",
+        help="vault of another device that co-signs (repeatable; PIN from QK_COSIGN_PIN)",
+    )
     veto = commands.add_parser("veto", help="cancel a pending change of the account")
     veto.add_argument("username")
     veto.add_argument("change_id")
@@ -158,7 +188,13 @@ def main(argv: list[str] | None = None) -> int:
         with httpx.Client(base_url=args.server, timeout=10) as http:
             client = AuthClient(http, args.rp_id)
             if args.command == "register":
-                print("registered", client.register(args.username, signer, args.algorithm, invite=args.invite))
+                policy = Policy(rp_id=args.rp_id, quorum=args.quorum)
+                print(
+                    "registered",
+                    client.register(
+                        args.username, signer, args.algorithm, policy, invite=args.invite
+                    ),
+                )
             elif args.command == "login":
                 client.login(args.username, signer, _own_credential(args, signer))
                 print("login ok")
@@ -192,15 +228,19 @@ def main(argv: list[str] | None = None) -> int:
                         delay_seconds=round(args.delay_hours * 3600),
                     )
                     if args.recovery
-                    else None
+                    else Policy(rp_id=args.rp_id, quorum=args.quorum)
                 )
                 new_id = client.enroll(
-                    args.username, args.credential_id, signer, new_signer, args.algorithm, policy
+                    args.username, args.credential_id, signer, new_signer, args.algorithm, policy,
+                    _cosigners(args.cosign_vault),
                 )
                 kind = " (recovery credential: keep this vault offline)" if args.recovery else ""
                 print(f"enrolled {new_id} in {args.new_vault}{kind}{_pending(client.last_change)}")
             elif args.command == "revoke":
-                client.revoke(args.username, args.authorizer_id, signer, args.target_id)
+                client.revoke(
+                    args.username, args.authorizer_id, signer, args.target_id,
+                    _cosigners(args.cosign_vault),
+                )
                 pending = _pending(client.last_change)
                 print(f"revoke of {args.target_id}{pending}" if pending else f"revoked {args.target_id}")
             elif args.command == "veto":
