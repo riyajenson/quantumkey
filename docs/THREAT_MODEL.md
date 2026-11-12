@@ -17,7 +17,7 @@ Remote attacker without an account; network attacker; attacker with a copy of th
 | T-01 | Challenge replay | Random 32-byte challenge, 60 s expiry, single use | `test_replayed_login_is_rejected`, `test_expired_challenge_is_rejected` | — |
 | T-02 | Challenge race | Atomic conditional UPDATE before verification | `test_concurrent_completion_allows_exactly_one_success` | — (SQLite and PostgreSQL 17 in CI) |
 | T-03 | RP confusion | `rp_id` in every signed message and in the policy; signer refuses other RPs | `test_signature_for_another_relying_party_is_rejected` | No origin binding to a browser |
-| T-04 | Message ambiguity | Length-prefixed canonical encoding, domain tag, strict parser | protocol tests | No formal proof |
+| T-04 | Message ambiguity | Length-prefixed canonical encoding, domain tag, strict parser; operation, relying party, transaction and binding agreement proved in Tamarin | protocol tests, fuzzing, `docs/formal/` | The proof treats the encoding as a tuple; the encoding itself is tested, not proved |
 | T-05 | Credential substitution | Registration only for new accounts and only with an operator-issued, single-use invite bound to the username; additions only through migration or enrollment that an existing credential signs and its policy allows | migration and account-change tests, `tests/server/test_enrollment.py` | The invite is a bearer token: whoever holds it can enroll that name, so its delivery channel must be trusted |
 | T-06 | Theft of a vault copy | Argon2id + AES-256-GCM per credential | vault tests | Offline PIN guessing; short PINs are weak |
 | T-07 | Host compromise while unlocked | Token keeps keys out of the host process | token tests | Software signer offers no protection; token is only a process |
@@ -32,8 +32,8 @@ Remote attacker without an account; network attacker; attacker with a copy of th
 | T-16 | User enumeration | Not addressed (`/auth/login/start` returns 404 for unknown users) | — | Open |
 | T-17 | Resource exhaustion through challenge flooding | Per-IP rate limit, body-size cap, purge of expired rows | `tests/server/test_limits.py` | Per process; a distributed source is not limited |
 | T-18 | Device impersonation | Device id recorded per credential for the user's and operator's information only; no decision depends on it | `test_device_identity.py` | Self-reported: any client can claim any id. Attestation would need a device key, as on a hardware token |
-| T-19 | One enrolled device removes the others | Enroll and revoke are signed by a credential and checked against its policy on the signer and the server; a policy can omit them; the last credential cannot be revoked; revocations are serialized per account | `tests/server/test_account_changes.py`, `tests/e2e/test_account_changes.py` | Devices are peers: any device whose policy allows `revoke` can remove the others, so the weakest such device bounds the account |
-| T-20 | Stolen recovery vault | The recovery credential cannot log in or migrate; its vault is PIN-protected; it is meant to be kept offline | `test_recovery_credential_replaces_every_lost_device` | With its PIN, a thief can enroll their own device and revoke the owner's: it is as powerful as any device allowed to revoke |
+| T-19 | One enrolled device removes the others | Enroll and revoke are signed, policy-checked operations; `quorum` policies require several distinct devices (ADR 0010); proved for quorum 2 (`revoke_needs_both_signers`) | `tests/server/test_quorum.py`, `docs/formal/` | Only devices with `quorum >= 2` are constrained: any quorum-1 device can still act alone |
+| T-20 | Stolen recovery vault | The recovery credential cannot log in or migrate (proved: `recovery_never_logs_in`); its changes wait 72 hours by default, during which any device can veto them (ADR 0010) | `tests/server/test_delayed_changes.py`, `test_the_owner_vetoes_a_stolen_backup` | If no device checks the account during the delay, the thief's changes apply |
 
 ## 4. Explicit exclusions
 
@@ -44,4 +44,4 @@ Physical, fault-injection and side-channel attacks; compromised liboqs or Python
 1. **The software signer gives no host-compromise protection.** Mitigation: a real token (Phase 8).
 2. **First registration.** Mitigated: registration requires a single-use invite bound to the username (R-02). Residual: the invite is a bearer token, and invite guessing is not rate limited (impractical against 256 random bits).
 3. **Timing-safety warning in the Windows build.** Mitigation: the Linux GCC Release build in CI shows no warning; that build is not verified constant time.
-4. **No formal analysis of the message and migration protocol.** Mitigation: Tamarin/ProVerif model.
+4. **Formal analysis covers signature binding only.** The Tamarin model (`docs/formal/`) proves agreement for login, enroll, revoke (quorum 2) and veto; time, counting and the real byte encoding are covered by tests.
