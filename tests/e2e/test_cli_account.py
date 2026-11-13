@@ -262,4 +262,6 @@ def test_audit_verifies_the_log_and_pins_its_head(app, tmp_path, monkeypatch, ca
 
     rewrite_history(app, "alice", 0)
     code, out, err = run(monkeypatch, capsys, ["--vault", laptop, "audit", "alice"])
-    assert code == 1 and "AUDIT FAILED" in err and "rewritten" in err
+    # The enroll entry signed after entry 0 committed to its hash, so the rewrite
+    # breaks that signature's binding (the pinned head would catch it otherwise).
+    assert code == 1 and "AUDIT FAILED" in err and ("rewritten" in err or "binding" in err)

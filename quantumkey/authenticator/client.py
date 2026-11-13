@@ -8,7 +8,7 @@ import secrets
 from typing import Any, Sequence
 
 from quantumkey import crypto
-from quantumkey.authenticator.core import MigrationTarget, SignRequest, Signer
+from quantumkey.authenticator.core import ACCOUNT_CHANGES, MigrationTarget, SignRequest, Signer
 from quantumkey.protocol.message import Operation
 from quantumkey.protocol.policy import Policy
 
@@ -73,6 +73,7 @@ class AuthClient:
             transaction_id=started["transaction_id"],
             challenge=crypto.b64d(started["challenge"]),
             target=target,
+            history_head=started["log_head"] if operation in ACCOUNT_CHANGES else None,
         )
 
     def register(
@@ -145,6 +146,7 @@ class AuthClient:
             transaction_id=started["transaction_id"],
             challenge=crypto.b64d(started["challenge"]),
             veto_change=change_id,
+            history_head=started["log_head"],
         )
         result = self._post(
             "/auth/veto/complete",
@@ -212,6 +214,7 @@ class AuthClient:
             transaction_id=started["transaction_id"],
             challenge=crypto.b64d(started["challenge"]),
             revoke_target=target_id,
+            history_head=started["log_head"],
         )
         signature = authorizer_signer.sign(authorizer_id, request)
         result = self._post(

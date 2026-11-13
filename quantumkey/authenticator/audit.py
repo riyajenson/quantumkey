@@ -16,7 +16,12 @@ from dataclasses import dataclass, field
 from quantumkey import crypto
 from quantumkey.protocol.account_log import GENESIS, entry_hash
 from quantumkey.protocol.message import MessageError, Operation, SignedMessage
-from quantumkey.protocol.migration import migration_binding, revocation_binding, veto_binding
+from quantumkey.protocol.migration import (
+    history_binding,
+    migration_binding,
+    revocation_binding,
+    veto_binding,
+)
 from quantumkey.protocol.policy import Policy, PolicyError
 
 
@@ -129,8 +134,12 @@ class _Replay:
         new = entry.get("new") or {}
         try:
             policy = Policy.from_bytes(crypto.b64d(new["policy"]))
-            return migration_binding(
-                new["credential_id"], new["algorithm"], crypto.b64d(new["public_key"]), policy.digest()
+            return history_binding(
+                migration_binding(
+                    new["credential_id"], new["algorithm"], crypto.b64d(new["public_key"]),
+                    policy.digest(),
+                ),
+                entry["prev"],
             )
         except (KeyError, TypeError, crypto.CryptoError, PolicyError) as exc:
             raise AuditError("malformed new credential") from exc
@@ -175,7 +184,10 @@ class _Replay:
             self.credentials[credential_id] = credential
         elif kind == "revoke":
             target = entry.get("target_id")
-            delay, _, _ = self._signers(entry, signatures, Operation.REVOKE, revocation_binding(str(target)))
+            delay, _, _ = self._signers(
+                entry, signatures, Operation.REVOKE,
+                history_binding(revocation_binding(str(target)), entry["prev"]),
+            )
             if entry.get("authorizer_id") != signatures[0].get("credential_id"):
                 raise AuditError("authorizer is not the first signer")
             if self.credentials.get(target) is None or self.credentials[target].status != "active":
@@ -194,8 +206,10 @@ class _Replay:
             change = self.changes.get(entry.get("change_id"))
             if change is None:
                 raise AuditError("veto of an unknown or finished change")
-            self._signers(entry, signatures, Operation.VETO, veto_binding(entry["change_id"]),
-                          needs_quorum=False)
+            self._signers(
+                entry, signatures, Operation.VETO,
+                history_binding(veto_binding(entry["change_id"]), entry["prev"]), needs_quorum=False,
+            )
             if len(signatures) != 1:
                 raise AuditError("a veto has exactly one signer")
             if entry["time"] >= change["effective_at"]:

@@ -46,6 +46,8 @@ class Challenge(Base):
     used_at: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[float] = mapped_column(Float, nullable=False)
     invite_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Account-log head the challenge's account change will be signed over (plan H3).
+    log_head: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class EnrollmentInvite(Base):

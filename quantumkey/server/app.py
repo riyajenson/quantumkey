@@ -174,6 +174,8 @@ def _started(rp: RelyingParty, operation: str, started: Started) -> dict:
     }
     if started.credential_id is not None:
         body["credential_id"] = started.credential_id
+    if started.log_head is not None:
+        body["log_head"] = started.log_head
     return body
 
 

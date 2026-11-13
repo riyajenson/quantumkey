@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from quantumkey import crypto
 from quantumkey.protocol.message import Operation, SignedMessage
 from quantumkey.protocol.policy import Policy
-from quantumkey.protocol.migration import migration_binding
+from quantumkey.protocol.migration import history_binding, migration_binding
 
 RP_ID = "quantumkey.local"
 
@@ -144,8 +144,9 @@ def migration_signatures(
 ) -> tuple[bytes, bytes]:
     """The authorizer's signature over the new-credential binding (migrate or
     enroll) and the new key's proof of possession."""
-    binding = migration_binding(
-        new.credential_id, new.algorithm, new.public_key, new.policy.digest()
+    binding = history_binding(
+        migration_binding(new.credential_id, new.algorithm, new.public_key, new.policy.digest()),
+        started["log_head"],
     )
     old_sig = crypto.sign(
         old.algorithm, old.private_key, message(operation, started, old, extra=binding)

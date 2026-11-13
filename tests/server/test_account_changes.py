@@ -142,7 +142,12 @@ def revoke(client, username, authorizer, target_id, signed_target=None):
     if started.status_code != 200:
         return started
     started = started.json()
-    binding = revocation_binding(signed_target if signed_target is not None else target_id)
+    from quantumkey.protocol.migration import history_binding
+
+    binding = history_binding(
+        revocation_binding(signed_target if signed_target is not None else target_id),
+        started["log_head"],
+    )
     signature = crypto.sign(
         authorizer.algorithm, authorizer.private_key,
         message(Operation.REVOKE, started, authorizer, extra=binding),
@@ -318,3 +323,30 @@ def test_listing_needs_a_session(client):
     two_device_account(client)
     response = client.get("/auth/credentials")
     assert (response.status_code, response.json()) == (401, {"error": "invalid_session"})
+
+
+def test_a_change_signed_on_a_stale_log_head_is_refused(client):
+    from quantumkey import crypto
+    from quantumkey.protocol.migration import history_binding, revocation_binding
+    from tests.helpers import message
+
+    first, second = two_device_account(client)
+    started = client.post(
+        "/auth/revoke/start", json={"username": "alice", "credential_id": first.credential_id}
+    ).json()
+    enroll(client, "alice", first)  # the log moves on before the revocation completes
+    signature = crypto.sign(
+        first.algorithm, first.private_key,
+        message(Operation.REVOKE, started, first,
+                extra=history_binding(revocation_binding(second.credential_id), started["log_head"])),
+    )
+    response = client.post(
+        "/auth/revoke/complete",
+        json={
+            "transaction_id": started["transaction_id"],
+            "target_credential_id": second.credential_id,
+            "signature": crypto.b64e(signature),
+        },
+    )
+    assert (response.status_code, response.json()) == (409, {"error": "stale_history"})
+    assert status(client, second) == "active"

@@ -16,10 +16,17 @@ from typing import Callable, Protocol
 
 from quantumkey import crypto
 from quantumkey.protocol.message import Operation, SignedMessage
-from quantumkey.protocol.migration import migration_binding, revocation_binding, veto_binding
+from quantumkey.protocol.migration import (
+    history_binding,
+    migration_binding,
+    revocation_binding,
+    veto_binding,
+)
 from quantumkey.protocol.policy import Policy, PolicyError
 
 CHALLENGE_BYTES = 32
+# Account changes also sign the account-log head they act on (plan H1).
+ACCOUNT_CHANGES = (Operation.MIGRATE, Operation.ENROLL, Operation.REVOKE, Operation.VETO)
 
 
 class SigningRefused(Exception):
@@ -43,6 +50,7 @@ class SignRequest:
     target: MigrationTarget | None = None  # required for, and only for, MIGRATE and ENROLL
     revoke_target: str | None = None  # required for, and only for, REVOKE
     veto_change: str | None = None  # required for, and only for, VETO
+    history_head: str | None = None  # log head (hex); required for, and only for, account changes
 
 
 @dataclass(frozen=True)
@@ -151,18 +159,28 @@ class SigningCore:
             raise SigningRefused("a pending change is required for, and only for, veto")
         if request.veto_change is not None and not request.veto_change:
             raise SigningRefused("pending change must not be empty")
+        if (request.operation in ACCOUNT_CHANGES) != (request.history_head is not None):
+            raise SigningRefused("a log head is required for, and only for, account changes")
+        if request.history_head is not None:
+            try:
+                if len(bytes.fromhex(request.history_head)) != 32:
+                    raise ValueError
+            except (TypeError, ValueError) as exc:
+                raise SigningRefused("log head must be 32 bytes of hex") from exc
 
     @staticmethod
     def _extra(public: PublicCredential, request: SignRequest) -> bytes:
         if request.operation is Operation.REGISTER:
             return hashlib.sha256(public.public_key).digest()
         if request.operation is Operation.REVOKE:
-            return revocation_binding(request.revoke_target)
-        if request.operation is Operation.VETO:
-            return veto_binding(request.veto_change)
-        if request.operation in (Operation.MIGRATE, Operation.ENROLL):
+            base = revocation_binding(request.revoke_target)
+        elif request.operation is Operation.VETO:
+            base = veto_binding(request.veto_change)
+        elif request.operation in (Operation.MIGRATE, Operation.ENROLL):
             target = request.target
-            return migration_binding(
+            base = migration_binding(
                 target.credential_id, target.algorithm, target.public_key, target.policy_hash
             )
-        return b""
+        else:
+            return b""
+        return history_binding(base, request.history_head)

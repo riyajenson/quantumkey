@@ -121,7 +121,11 @@ def veto(client, username, authorizer, change_id, signed_change=None):
     if started.status_code != 200:
         return started
     started = started.json()
-    binding = veto_binding(signed_change if signed_change is not None else change_id)
+    from quantumkey.protocol.migration import history_binding
+
+    binding = history_binding(
+        veto_binding(signed_change if signed_change is not None else change_id), started["log_head"]
+    )
     signature = crypto.sign(
         authorizer.algorithm, authorizer.private_key,
         message(Operation.VETO, started, authorizer, extra=binding),

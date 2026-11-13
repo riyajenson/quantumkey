@@ -21,7 +21,12 @@ from sqlalchemy.orm import Session
 
 from quantumkey import crypto
 from quantumkey.protocol.message import Operation, SignedMessage
-from quantumkey.protocol.migration import migration_binding, revocation_binding, veto_binding
+from quantumkey.protocol.migration import (
+    history_binding,
+    migration_binding,
+    revocation_binding,
+    veto_binding,
+)
 from quantumkey.protocol.policy import Policy, PolicyError
 from quantumkey.protocol.account_log import GENESIS, encode_entry, entry_hash
 from quantumkey.server.models import (
@@ -68,6 +73,7 @@ class Started:
     expires_at: float
     algorithm: str
     credential_id: str | None = None
+    log_head: str | None = None
 
 
 class RelyingParty:
@@ -97,6 +103,7 @@ class RelyingParty:
         algorithm: str,
         credential_id: str | None = None,
         invite_id: str | None = None,
+        log_head: str | None = None,
     ) -> Started:
         now = self.clock()
         if now - self._last_purge >= PURGE_INTERVAL:
@@ -107,6 +114,7 @@ class RelyingParty:
             expires_at=now + self.challenge_ttl,
             algorithm=algorithm,
             credential_id=credential_id,
+            log_head=log_head,
         )
         with Session(self.engine) as session, session.begin():
             session.add(
@@ -120,6 +128,7 @@ class RelyingParty:
                     expires_at=started.expires_at,
                     created_at=now,
                     invite_id=invite_id,
+                    log_head=log_head,
                 )
             )
         return started
@@ -514,7 +523,8 @@ class RelyingParty:
             credential = self._active_credential(session, credential_id)
             if credential.username != username:
                 raise ProtocolError("unknown_credential", 404)
-        return self._issue(purpose, username, algorithm, credential_id)
+            head = self._log_head(session, username)
+        return self._issue(purpose, username, algorithm, credential_id, log_head=head)
 
     def migrate_start(
         self, username: str, old_credential_id: str, new_algorithm: str = crypto.DEFAULT_ALGORITHM
@@ -587,8 +597,11 @@ class RelyingParty:
         with Session(self.engine) as session:
             username, authorizer_id, delay, evidence = self._verify_signers(
                 session, challenge, operation,
-                migration_binding(
-                    new_credential_id, challenge.algorithm, new_public_key, new_policy.digest()
+                history_binding(
+                    migration_binding(
+                        new_credential_id, challenge.algorithm, new_public_key, new_policy.digest()
+                    ),
+                    challenge.log_head or GENESIS,
                 ),
                 authorizer_signature, cosignatures or [],
             )
@@ -613,6 +626,7 @@ class RelyingParty:
         try:
             with Session(self.engine) as session, session.begin():
                 self._lock_account(session, username)
+                self._require_head(session, username, challenge)
                 if operation is Operation.MIGRATE:
                     result = session.execute(
                         update(Credential)
@@ -682,7 +696,8 @@ class RelyingParty:
         challenge = self._consume(transaction_id, "revoke")
         with Session(self.engine) as session:
             username, authorizer_id, delay, evidence = self._verify_signers(
-                session, challenge, Operation.REVOKE, revocation_binding(target_id),
+                session, challenge, Operation.REVOKE,
+                history_binding(revocation_binding(target_id), challenge.log_head or GENESIS),
                 signature, list(cosignatures),
             )
         now = self.clock()
@@ -690,6 +705,7 @@ class RelyingParty:
             # Lock the account first, so concurrent revocations are serialized
             # and cannot together remove every active credential.
             self._lock_account(session, username)
+            self._require_head(session, username, challenge)
 
             def active(credential_id: str) -> bool:
                 credential = session.get(Credential, credential_id)
@@ -752,6 +768,24 @@ class RelyingParty:
             "public_key": crypto.b64e(public_key),
             "policy": crypto.b64e(policy),
         }
+
+    @staticmethod
+    def _log_head(session: Session, username: str) -> str:
+        """Hash of the account's newest log entry (64 zeros before the first)."""
+        head = session.scalar(
+            select(AccountLogEntry.entry_hash)
+            .where(AccountLogEntry.username == username)
+            .order_by(AccountLogEntry.seq.desc())
+            .limit(1)
+        )
+        return head or GENESIS
+
+    @classmethod
+    def _require_head(cls, session: Session, username: str, challenge: Challenge) -> None:
+        """Under the account lock: the log must not have moved since the challenge
+        was issued, because the signatures commit to that head (plan H3)."""
+        if challenge.log_head is None or cls._log_head(session, username) != challenge.log_head:
+            raise ProtocolError("stale_history", 409)
 
     def _append_log(self, session: Session, username: str, kind: str, fields: dict) -> str:
         """Append an entry to the account's hash-chained log and return its hash.
@@ -882,7 +916,7 @@ class RelyingParty:
                 authorizer.credential_id,
                 authorizer.algorithm,
                 authorizer.policy_hash,
-                extra=veto_binding(change_id),
+                extra=history_binding(veto_binding(change_id), challenge.log_head or GENESIS),
             )
             valid = crypto.verify(authorizer.algorithm, authorizer.public_key, message, signature)
             username, vetoer_id = authorizer.username, authorizer.credential_id
@@ -891,6 +925,7 @@ class RelyingParty:
         now = self.clock()
         with Session(self.engine) as session, session.begin():
             self._lock_account(session, username)
+            self._require_head(session, username, challenge)
             change = session.get(PendingChange, change_id)
             if change is None or change.username != username or change.status != "pending":
                 raise ProtocolError("unknown_change", 404)

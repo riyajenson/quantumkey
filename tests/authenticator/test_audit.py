@@ -140,8 +140,10 @@ def test_a_pinned_head_detects_rewritten_or_rolled_back_history(client, clock):
     pinned = (3, log["entries"][3]["hash"])
     assert verify_log(log["entries"], RP_ID, pinned=pinned).head_seq == log["head"]["seq"]
     rewritten = parsed(log)
-    rewritten[3]["time"] += 1  # a different but internally consistent history
-    with pytest.raises(AuditError, match="rewritten"):
+    rewritten[3]["time"] += 1  # a different history, rechained by the server
+    # Later signed changes committed to the original entry 3, so the rewrite
+    # breaks their bindings; the pinned head would catch it otherwise.
+    with pytest.raises(AuditError, match="rewritten|binding"):
         verify_log(rechain(rewritten), RP_ID, pinned=pinned)
     with pytest.raises(AuditError, match="rolled back"):
         verify_log(log["entries"][:3], RP_ID, pinned=pinned)

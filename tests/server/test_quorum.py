@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from quantumkey import crypto
 from quantumkey.protocol.message import Operation
-from quantumkey.protocol.migration import migration_binding, revocation_binding
+from quantumkey.protocol.migration import history_binding, migration_binding, revocation_binding
 from quantumkey.protocol.policy import RECOVERY_OPS, Policy
 from quantumkey.server.app import create_app
 from tests.helpers import (
@@ -41,7 +41,10 @@ def enroll_with(client, username, authorizer, cosigners=(), new=None):
     started = client.post(
         "/auth/enroll/start", json={"username": username, "credential_id": authorizer.credential_id}
     ).json()
-    binding = migration_binding(new.credential_id, new.algorithm, new.public_key, new.policy.digest())
+    binding = history_binding(
+        migration_binding(new.credential_id, new.algorithm, new.public_key, new.policy.digest()),
+        started["log_head"],
+    )
     _, new_sig = migration_signatures(started, authorizer, new, Operation.ENROLL)
     body = enroll_body(started, new, crypto.b64d(sign(authorizer, Operation.ENROLL, started, binding)), new_sig)
     body["cosignatures"] = [
@@ -55,8 +58,8 @@ def revoke_with(client, username, authorizer, target_id, cosigners=(), cosigned_
     started = client.post(
         "/auth/revoke/start", json={"username": username, "credential_id": authorizer.credential_id}
     ).json()
-    binding = revocation_binding(target_id)
-    cobinding = revocation_binding(cosigned_target or target_id)
+    binding = history_binding(revocation_binding(target_id), started["log_head"])
+    cobinding = history_binding(revocation_binding(cosigned_target or target_id), started["log_head"])
     return client.post(
         "/auth/revoke/complete",
         json={

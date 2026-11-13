@@ -38,7 +38,7 @@ _COMMANDS = {
     "public": {"cmd", "credential_id"},
     "sign": {
         "cmd", "credential_id", "operation", "rp_id", "transaction_id", "challenge", "target",
-        "revoke_target", "veto_change",
+        "revoke_target", "veto_change", "history_head",
     },
 }
 
@@ -140,6 +140,9 @@ def handle(core: SigningCore, message: dict, device_id: str = "") -> dict:
             veto_change=None
             if message.get("veto_change") is None
             else _text(message, "veto_change"),
+            history_head=None
+            if message.get("history_head") is None
+            else _text(message, "history_head"),
         )
         signature = core.sign(_text(message, "credential_id"), request)
         return {"ok": True, "signature": crypto.b64e(signature)}
@@ -245,6 +248,7 @@ class VirtualToken:
                 },
                 "revoke_target": request.revoke_target,
                 "veto_change": request.veto_change,
+                "history_head": request.history_head,
             }
         )
         return crypto.b64d(reply["signature"])
