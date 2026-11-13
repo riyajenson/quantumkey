@@ -243,6 +243,10 @@ def create_app(
             "pending_changes": rp.account_pending_changes(token),
         }
 
+    @app.get("/auth/log")
+    def account_log(authorization: Annotated[str | None, Header()] = None) -> dict:
+        return rp.account_log(_bearer(authorization))
+
     @app.post("/auth/logout")
     def logout(_: Empty, authorization: Annotated[str | None, Header()] = None) -> dict:
         rp.logout(_bearer(authorization))

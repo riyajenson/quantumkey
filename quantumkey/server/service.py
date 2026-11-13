@@ -906,6 +906,22 @@ class RelyingParty:
             })
         return change_id
 
+    def account_log(self, token: str) -> dict:
+        """The session's account's hash-chained log: each entry's exact JSON
+        text and hash, and the head (ADR 0011)."""
+        self._apply_due()
+        username, _, _ = self.session_info(token)
+        with Session(self.engine) as session:
+            rows = session.scalars(
+                select(AccountLogEntry)
+                .where(AccountLogEntry.username == username)
+                .order_by(AccountLogEntry.seq)
+            ).all()
+            return {
+                "entries": [{"entry": r.entry, "hash": r.entry_hash} for r in rows],
+                "head": {"seq": rows[-1].seq, "hash": rows[-1].entry_hash} if rows else None,
+            }
+
     def account_pending_changes(self, token: str) -> list[dict]:
         """The session's account's pending changes, soonest first."""
         self._apply_due()

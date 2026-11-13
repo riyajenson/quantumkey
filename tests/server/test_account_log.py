@@ -185,3 +185,26 @@ def test_each_account_has_its_own_chain(client):
     register(client, "bob")
     assert [e["seq"] for e in log(client, "alice")] == [0]
     assert [e["seq"] for e in log(client, "bob")] == [0]
+
+
+# -- L3: a session reads its account's log -------------------------------------------
+
+
+def test_a_session_reads_its_accounts_log(client):
+    from tests.server.test_account_changes import session_for
+
+    first = register(client, "alice")
+    second, _ = enroll(client, "alice", first)
+    register(client, "bob")
+    response = client.get("/auth/log", headers=session_for(client, "alice", first))
+    assert response.status_code == 200
+    body = response.json()
+    stored = entries(client)
+    assert body["entries"] == [{"entry": r.entry, "hash": r.entry_hash} for r in stored]
+    assert body["head"] == {"seq": stored[-1].seq, "hash": stored[-1].entry_hash}
+
+
+def test_reading_the_log_needs_a_session(client):
+    register(client, "alice")
+    response = client.get("/auth/log")
+    assert (response.status_code, response.json()) == (401, {"error": "invalid_session"})
