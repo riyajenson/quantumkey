@@ -153,3 +153,33 @@ def test_a_log_for_another_relying_party_is_rejected(client, clock):
     log, _, _ = history(client, clock)
     with pytest.raises(AuditError, match="relying party"):
         verify_log(log["entries"], "evil.example")
+
+
+# -- H4: signed changes commit to the history they were made on ------------------------
+
+
+def test_a_signed_change_moved_elsewhere_in_the_log_is_detected(client, clock):
+    log, _, _ = history(client, clock)
+    entries = parsed(log)
+    revoke_index = max(i for i, e in enumerate(entries) if e["kind"] == "revoke")
+    moved = entries.pop(revoke_index)
+    entries.insert(3, moved)  # rechained: hashes are consistent, positions are not
+    with pytest.raises(AuditError, match="binding"):
+        verify_log(rechain(entries), RP_ID)
+
+
+def test_a_fork_that_hides_an_entry_is_provable_without_a_pinned_head(client, clock):
+    from tests.helpers import register as register_device
+
+    first = register_device(client, "carol")
+    second, _ = enroll(client, "carol", first)
+    third, _ = enroll(client, "carol", first)
+    headers = session_for(client, "carol", first)
+    honest = parsed(client.get("/auth/log", headers=headers).json())
+    # The server shows another device a branch without the second enrollment
+    # but keeps the third, which was signed on top of it.
+    fork = [honest[0], honest[2]]
+    with pytest.raises(AuditError, match="binding"):
+        verify_log(rechain(fork), RP_ID)
+    # The honest log verifies.
+    assert verify_log(client.get("/auth/log", headers=headers).json()["entries"], RP_ID).head_seq == 2
