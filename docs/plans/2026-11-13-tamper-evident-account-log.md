@@ -1,6 +1,6 @@
 # Plan: tamper-evident account log
 
-**Date:** 2026-11-13. **Branch:** `account-log` (on `account-safety`). **Addresses:** the server is trusted to say which devices an account has; Phase 6 "audit events".
+**Date:** 2026-11-13. **Branch:** `account-log` (on `account-safety`). **Status:** Done: every step is implemented and its acceptance check passes. **Addresses:** the server is trusted to say which devices an account has; Phase 6 "audit events".
 
 ## Goal
 
