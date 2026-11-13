@@ -25,6 +25,7 @@ then 7 fields, each a 4-byte big-endian length + bytes, in this order:
   - **migrate** and **enroll:** `migration_binding(new_credential_id, new_algorithm, new_public_key, new_policy_hash)`, a length-prefixed SHA-256 (`quantumkey/protocol/migration.py`). The operation byte keeps the two apart.
   - **revoke:** `revocation_binding(target_credential_id)`, a length-prefixed SHA-256 of the credential to revoke.
   - **veto:** `veto_binding(change_id)`, a SHA-256 over the tag `"veto" 0x00` and the length-prefixed id of the pending change to cancel.
+  - For **migrate**, **enroll**, **revoke** and **veto**, `extra` is `history_binding(base, log_head) = SHA-256("history" 0x00 || log_head || base)`, where `base` is the binding above and `log_head` the account-log head returned by `*/start` (ADR 0012).
 - Fields are capped at 8192 bytes. The parser rejects a wrong domain, unknown operation, truncation and trailing bytes.
 - The server **always rebuilds** this message from its own records and never accepts one from the client.
 - ML-DSA's FIPS 204 context string is not used. Domain separation is inside the message (see `docs/decisions/0004-canonical-message.md`).
@@ -52,7 +53,7 @@ then 7 fields, each a 4-byte big-endian length + bytes, in this order:
 | POST | `/auth/veto/complete` | `{transaction_id, change_id, signature}` | `{change_id, status: "vetoed"}` |
 | GET | `/credentials/{id}` | — | `{credential_id, status, replaced_by, device_id}` |
 
-The started object is `{protocol_version, operation, rp_id, transaction_id, challenge, expires_at, algorithm[, credential_id]}`.
+The started object is `{protocol_version, operation, rp_id, transaction_id, challenge, expires_at, algorithm[, credential_id]}`. Starts of `migrate`, `enroll`, `revoke` and `veto` also return `log_head`: the account-log head the change must be signed over.
 
 ## 4. Lifecycle rules
 
@@ -90,6 +91,7 @@ The started object is `{protocol_version, operation, rp_id, transaction_id, chal
 | `unknown_credential` | 404 | No active credential (also returned for an unknown user at login) |
 | `user_exists` / `already_registered` | 409 | Account or credential id already exists |
 | `last_credential` | 409 | The revocation would leave the account with no active credential |
+| `stale_history` | 409 | The account log moved after the challenge was issued; start again |
 | `length_required` | 411 | POST under `/auth/` without a `Content-Length` |
 | `request_too_large` | 413 | Body larger than 64 KB |
 | `invalid_encoding`, `invalid_identifier`, `invalid_public_key`, `invalid_policy`, `unsupported_algorithm` | 422 | Malformed input |
