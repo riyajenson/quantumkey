@@ -44,3 +44,4 @@ Behind a TLS-inspecting proxy add `--secret id=extra_ca,src=<root-ca.pem>` to th
 - Policies are fixed facts per credential (a daily and a recovery profile); the policy hash in the message is not modelled.
 - Time and counting are not modelled: delays, the quorum cap at the number of active credentials, and the last-credential rule are covered by the database tests (`tests/server/test_delayed_changes.py`, `test_quorum.py`, `test_account_changes.py`).
 - Only quorum 2 is modelled for revocation; enroll is modelled with one signer. Registration itself (invite-gated) is assumed honest.
+- The account-log head that account changes also sign (ADR 0012) is not modelled; its fork-detection property is covered by `tests/authenticator/test_audit.py`.
