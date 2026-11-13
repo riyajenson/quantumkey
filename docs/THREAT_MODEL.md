@@ -34,6 +34,7 @@ Remote attacker without an account; network attacker; attacker with a copy of th
 | T-18 | Device impersonation | Device id recorded per credential for the user's and operator's information only; no decision depends on it | `test_device_identity.py` | Self-reported: any client can claim any id. Attestation would need a device key, as on a hardware token |
 | T-19 | One enrolled device removes the others | Enroll and revoke are signed, policy-checked operations; `quorum` policies require several distinct devices (ADR 0010); proved for quorum 2 (`revoke_needs_both_signers`) | `tests/server/test_quorum.py`, `docs/formal/` | Only devices with `quorum >= 2` are constrained: any quorum-1 device can still act alone |
 | T-20 | Stolen recovery vault | The recovery credential cannot log in or migrate (proved: `recovery_never_logs_in`); its changes wait 72 hours by default, during which any device can veto them (ADR 0010) | `tests/server/test_delayed_changes.py`, `test_the_owner_vetoes_a_stolen_backup` | If no device checks the account during the delay, the thief's changes apply |
+| T-21 | Dishonest or compromised relying party adds a device or rewrites the account's history | Hash-chained account log with the device signatures the server verified; devices replay and verify it (`cli audit`) and pin the verified head (ADR 0011) | `tests/authenticator/test_audit.py`, `test_audit_verifies_the_log_and_pins_its_head` | Detects only what an auditing device sees: a server can show different devices different histories (no witness yet) |
 
 ## 4. Explicit exclusions
 
