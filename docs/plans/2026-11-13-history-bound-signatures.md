@@ -1,6 +1,6 @@
 # Plan: bind the account-log head into every account-change signature
 
-**Date:** 2026-11-13. **Branch:** `account-log`. **Follows:** ADR 0011's open limit: a server can show different devices different histories that never meet.
+**Date:** 2026-11-13. **Branch:** `account-log`. **Status:** Done: every step is implemented and its acceptance check passes (ADR 0012). **Follows:** ADR 0011's open limit: a server can show different devices different histories that never meet.
 
 ## Idea
 
