@@ -219,3 +219,47 @@ def test_quorum_two_devices_act_together(app, tmp_path, monkeypatch, capsys):
         ["--vault", laptop, "revoke", "alice", tablet_id, "--with", laptop_id, "--cosign-vault", phone],
     )
     assert (code, out.strip()) == (0, f"revoked {tablet_id}"), err
+
+
+def rewrite_history(app, username, seq):
+    """A dishonest server edits entry `seq` and recomputes the whole chain."""
+    import json as _json
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from quantumkey.protocol.account_log import GENESIS, encode_entry, entry_hash
+    from quantumkey.server.models import AccountLogEntry
+
+    with Session(app.state.rp.engine) as session, session.begin():
+        rows = session.scalars(
+            select(AccountLogEntry).where(AccountLogEntry.username == username).order_by(AccountLogEntry.seq)
+        ).all()
+        previous = GENESIS
+        for row in rows:
+            entry = _json.loads(row.entry)
+            entry["prev"] = previous
+            if row.seq == seq:
+                entry["time"] += 1
+            data = encode_entry(entry)
+            row.entry, row.entry_hash = data.decode(), entry_hash(previous, data)
+            previous = row.entry_hash
+
+
+def test_audit_verifies_the_log_and_pins_its_head(app, tmp_path, monkeypatch, capsys):
+    laptop, phone = str(tmp_path / "laptop.sqlite3"), str(tmp_path / "phone.sqlite3")
+    token = app.state.rp.issue_invite("alice")
+    _, out, _ = run(monkeypatch, capsys, ["--vault", laptop, "register", "alice", "--invite", token])
+    laptop_id = out.split()[-1]
+    code, out, err = run(monkeypatch, capsys, ["--vault", laptop, "audit", "alice"])
+    assert code == 0 and "log verified: 1 entries" in out, err
+    run(monkeypatch, capsys, ["--vault", laptop, "enroll", "alice", laptop_id, "--new-vault", phone], new_pin="2222")
+    code, out, err = run(monkeypatch, capsys, ["--vault", laptop, "audit", "alice"])
+    assert code == 0 and "log verified: 2 entries" in out and "2 active" in out, err
+    from quantumkey.authenticator.vault import Vault
+
+    assert Vault(laptop).get_meta(f"log-head:{RP_ID}:alice").startswith("1:")
+
+    rewrite_history(app, "alice", 0)
+    code, out, err = run(monkeypatch, capsys, ["--vault", laptop, "audit", "alice"])
+    assert code == 1 and "AUDIT FAILED" in err and "rewritten" in err

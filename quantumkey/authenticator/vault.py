@@ -165,6 +165,22 @@ class Vault:
         finally:
             db.close()
 
+    def get_meta(self, key: str) -> str | None:
+        """A non-secret value this vault keeps, such as a pinned log head."""
+        with self._db() as db:
+            row = db.execute("SELECT value FROM vault_meta WHERE key = ?", (key,)).fetchone()
+        return None if row is None else row[0]
+
+    def set_meta(self, key: str, value: str) -> None:
+        if key == "device_id":
+            raise VaultError("the device id cannot be changed")
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO vault_meta VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+
     @staticmethod
     def _upgrade_v2(db: sqlite3.Connection) -> None:
         """Format v2 had no KDF columns and always used _V2_KDF. Add the columns

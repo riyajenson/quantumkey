@@ -9,6 +9,7 @@
     python -m quantumkey.authenticator.cli --vault phone.sqlite3 revoke alice <lost-id> --with <credential-id>
     python -m quantumkey.authenticator.cli --vault phone.sqlite3 devices alice
     python -m quantumkey.authenticator.cli --vault phone.sqlite3 veto alice <change-id>
+    python -m quantumkey.authenticator.cli --vault phone.sqlite3 audit alice
     python -m quantumkey.authenticator.cli --vault vault.sqlite3 change-pin [--time-cost 3 --memory-kib 65536]
 
 The invite comes from the server operator (`python -m quantumkey.server.admin invite alice`).
@@ -32,6 +33,7 @@ from datetime import datetime, timezone
 import httpx
 
 from quantumkey import crypto
+from quantumkey.authenticator.audit import AuditError, verify_log
 from quantumkey.authenticator.client import AuthClient, ServerRejected
 from quantumkey.authenticator.core import SigningRefused
 from quantumkey.authenticator.software import SoftwareSigner
@@ -86,6 +88,36 @@ def _own_credential(args: argparse.Namespace, signer: SoftwareSigner) -> str | N
         return args.credential_id
     held = signer.vault.list_credentials()
     return held[0].credential_id if len(held) == 1 else None
+
+
+def _audit(args: argparse.Namespace, client: AuthClient, signer: SoftwareSigner) -> int:
+    """Verify the account log (and the server's credential list against it),
+    then pin the verified head so a later rewrite is detected (ADR 0011)."""
+    key = f"log-head:{args.rp_id}:{args.username}"
+    pinned = signer.vault.get_meta(key)
+    token = client.login(args.username, signer, _own_credential(args, signer))
+    try:
+        log = client.account_log(token)
+        listing = client.credentials(token)
+    finally:
+        client.logout(token)
+    try:
+        seq, _, digest = pinned.partition(":") if pinned else ("", "", "")
+        result = verify_log(
+            log["entries"], args.rp_id, server_credentials=listing,
+            pinned=(int(seq), digest) if pinned else None,
+        )
+    except AuditError as exc:
+        print(f"AUDIT FAILED: {exc}", file=sys.stderr)
+        return 1
+    signer.vault.set_meta(key, f"{result.head_seq}:{result.head_hash}")
+    counts: dict[str, int] = {}
+    for status in result.statuses.values():
+        counts[status] = counts.get(status, 0) + 1
+    summary = ", ".join(f"{n} {status}" for status, n in sorted(counts.items()))
+    print(f"log verified: {result.head_seq + 1} entries, head {result.head_hash[:16]}")
+    print(f"credentials: {summary}; pending changes: {len(result.pending_changes)}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -148,6 +180,11 @@ def main(argv: list[str] | None = None) -> int:
     veto.add_argument("username")
     veto.add_argument("change_id")
     veto.add_argument("--with", dest="credential_id", help="vetoing credential in this vault")
+    audit = commands.add_parser(
+        "audit", help="verify the account's change log and pin its head in this vault"
+    )
+    audit.add_argument("username")
+    audit.add_argument("--credential-id", help="credential in this vault to sign in with")
     devices = commands.add_parser("devices", help="list the account's credentials")
     devices.add_argument("username")
     devices.add_argument("--credential-id", help="credential in this vault to sign in with")
@@ -198,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "login":
                 client.login(args.username, signer, _own_credential(args, signer))
                 print("login ok")
+            elif args.command == "audit":
+                return _audit(args, client, signer)
             elif args.command == "devices":
                 token = client.login(args.username, signer, _own_credential(args, signer))
                 try:

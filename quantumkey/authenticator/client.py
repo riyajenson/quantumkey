@@ -126,6 +126,10 @@ class AuthClient:
         """The session's account credentials (read-only)."""
         return self._get("/auth/credentials", token)["credentials"]
 
+    def account_log(self, token: str) -> dict:
+        """The account's hash-chained log, as the server serves it (ADR 0011)."""
+        return self._get("/auth/log", token)
+
     def pending_changes(self, token: str) -> list[dict]:
         """The session's account changes waiting for their delay (read-only)."""
         return self._get("/auth/credentials", token)["pending_changes"]

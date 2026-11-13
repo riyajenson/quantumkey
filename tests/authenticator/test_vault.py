@@ -166,3 +166,14 @@ def test_delete_unknown_credential_raises_key_error(tmp_path):
     vault = Vault(tmp_path / "v.sqlite3", kdf=FAST)
     with pytest.raises(KeyError):
         vault.delete("1234", "nope")
+
+
+def test_vault_metadata_round_trips_and_is_per_key(tmp_path):
+    vault = Vault(tmp_path / "v.sqlite3", kdf=FAST)
+    assert vault.get_meta("log-head:rp:alice") is None
+    vault.set_meta("log-head:rp:alice", "3:abc")
+    vault.set_meta("log-head:rp:alice", "4:def")
+    vault.set_meta("log-head:rp:bob", "0:123")
+    reopened = Vault(vault.path)
+    assert (reopened.get_meta("log-head:rp:alice"), reopened.get_meta("log-head:rp:bob")) == ("4:def", "0:123")
+    assert reopened.device_id == vault.device_id  # the device id is untouched
