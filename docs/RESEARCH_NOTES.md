@@ -32,6 +32,12 @@ Adding and revoking credentials are signed operations of an existing credential 
 
 **Boundary of the claim.** Quorum constrains only devices whose policy sets it: a quorum-1 device can still act alone. Delays and quorum are enforced by the relying party, not the signers. The proofs cover signature binding, not timing, counting or the byte encoding, which the tests cover.
 
+### Contribution 5 — a device-verifiable account history
+
+Every account change is appended to a per-account hash chain together with the exact signed messages the relying party verified (ADR 0011). A device replays the log on its own: the chain, every signature under the key an earlier entry introduced, every message's operation, relying party, credential, policy and binding, and the account rules (quorum, delays, veto timing, the last-credential rule); it then checks the server's credential list against the result and pins the verified head. Tests play a dishonest server that rewrites entries and recomputes the whole chain: an invented device, a signature reused from another operation, a dropped veto, an early `apply`, a hidden credential and a rewritten past are all rejected.
+
+**Boundary of the claim.** The log is tamper-evident to the devices that audit it, not a global consistency guarantee: a server could show different devices different histories that never meet. Binding the log head into every signature, or a witness that compares heads, would close that.
+
 ### Evaluation (first numbers)
 
 `docs/evaluation/bench-2026-11-06.json` (20 iterations per variant, in-process HTTP, Windows, unoptimized liboqs build):
@@ -97,7 +103,7 @@ ML-DSA in FIDO2/WebAuthn is therefore **not** a novelty claim. The three contrib
 4. **Server-required minimum policy.** The relying party refuses credentials whose policy is weaker than its own (for example a rate cap above N), making policy a verifiable enrollment attribute.
 5. ~~**Split authorization.**~~ Built as quorum policies (ADR 0010): for example a software and a token credential, each with `quorum: 2`.
 6. **Hybrid signatures.** Add an Ed25519 signature next to ML-DSA in the canonical message and measure the cost.
-7. **Credential transparency log.** An append-only hash chain of registrations, migrations and revocations so users can detect a substituted credential.
+7. ~~**Credential transparency log.**~~ Built as a per-account log devices verify (Contribution 5). Next: bind the head into every signature, or add a witness.
 8. **WebAuthn bridge.** Map credentials to the COSE identifiers requested by the IETF draft and test against a WebAuthn test harness.
 9. **Vault KDF tuning.** Since the KDF dominates latency, measure Argon2id parameters against a target unlock time and unlock caching with explicit timeouts.
 10. **Controlled benchmark.** The Linux Release run (2026-11-10) used different hardware from the Windows run; benchmark both build types on one machine to separate the build effect from the hardware effect.
