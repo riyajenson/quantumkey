@@ -101,6 +101,7 @@ python -m quantumkey.authenticator.cli --vault phone.sqlite3 revoke alice <lost-
 python -m quantumkey.authenticator.cli --vault phone.sqlite3 devices alice
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 enroll alice <credential-id> --new-vault backup.sqlite3 --recovery   # offline; cannot log in; its changes wait 72 h
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 veto alice <change-id>                 # cancel a pending change (see devices)
+python -m quantumkey.authenticator.cli --vault vault.sqlite3 audit alice                          # verify the account's change log
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 register alice --invite <invite> --quorum 2   # account changes need 2 devices
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 revoke alice <id> --with <own-id> --cosign-vault phone.sqlite3
 python -m quantumkey.bench --iterations 20
