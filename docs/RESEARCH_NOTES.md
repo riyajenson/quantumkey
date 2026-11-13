@@ -36,7 +36,9 @@ Adding and revoking credentials are signed operations of an existing credential 
 
 Every account change is appended to a per-account hash chain together with the exact signed messages the relying party verified (ADR 0011). A device replays the log on its own: the chain, every signature under the key an earlier entry introduced, every message's operation, relying party, credential, policy and binding, and the account rules (quorum, delays, veto timing, the last-credential rule); it then checks the server's credential list against the result and pins the verified head. Tests play a dishonest server that rewrites entries and recomputes the whole chain: an invented device, a signature reused from another operation, a dropped veto, an early `apply`, a hidden credential and a rewritten past are all rejected.
 
-**Boundary of the claim.** The log is tamper-evident to the devices that audit it, not a global consistency guarantee: a server could show different devices different histories that never meet. Binding the log head into every signature, or a witness that compares heads, would close that.
+**History-bound signatures (ADR 0012).** Every account-change signature also covers the log head it acts on, so a device's signature pins its view of history: a server that hides or reorders an entry must still show later signed changes, and their bindings fail. The test `test_a_fork_that_hides_an_entry_is_provable_without_a_pinned_head` shows a fork that verifies under ADR 0011 alone and is rejected with the binding.
+
+**Boundary of the claim.** Views that never meet (no device signs after another device's change) can still differ; a witness that compares heads would close that. The formal model does not yet include the head.
 
 ### Evaluation (first numbers)
 
