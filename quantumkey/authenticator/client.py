@@ -36,6 +36,12 @@ def _cosign(cosigners: CoSigners, request: SignRequest) -> list[dict]:
     ]
 
 
+def _check_head(started: dict, expected_head: str | None) -> None:
+    """Refuse to sign on a log head other than the one this device verified."""
+    if expected_head is not None and started.get("log_head") != expected_head:
+        raise ServerRejected(409, "unverified_history")
+
+
 class AuthClient:
     def __init__(self, http: Any, rp_id: str) -> None:
         self.http = http
@@ -135,11 +141,16 @@ class AuthClient:
         """The session's account changes waiting for their delay (read-only)."""
         return self._get("/auth/credentials", token)["pending_changes"]
 
-    def veto(self, username: str, authorizer_id: str, signer: Signer, change_id: str) -> str:
-        """Cancel a pending change of the account (plan A4)."""
+    def veto(
+        self, username: str, authorizer_id: str, signer: Signer, change_id: str,
+        expected_head: str | None = None,
+    ) -> str:
+        """Cancel a pending change of the account (plan A4). With `expected_head`,
+        refuse unless the server's log head is that verified head."""
         started = self._post(
             "/auth/veto/start", {"username": username, "credential_id": authorizer_id}
         )
+        _check_head(started, expected_head)
         request = SignRequest(
             operation=Operation.VETO,
             rp_id=started["rp_id"],
@@ -169,12 +180,14 @@ class AuthClient:
         new_signer: Signer,
         algorithm: str = crypto.DEFAULT_ALGORITHM,
         policy: Policy | None = None,
+        expected_head: str | None = None,
     ) -> str:
         """Create a fresh credential in `new_signer`, authorized by the old one,
         which the server then revokes. No private key is exported from either signer."""
         return self._add_credential(
             "migrate", Operation.MIGRATE, "old_signature",
             username, old_credential_id, old_signer, new_signer, algorithm, policy,
+            expected_head=expected_head,
         )
 
     def enroll(
@@ -186,6 +199,7 @@ class AuthClient:
         algorithm: str = crypto.DEFAULT_ALGORITHM,
         policy: Policy | None = None,
         cosigners: CoSigners = (),
+        expected_head: str | None = None,
     ) -> str:
         """Add a credential in `new_signer` to the account, authorized by an
         existing one, which stays active (ADR 0009), and by `cosigners` when the
@@ -193,6 +207,7 @@ class AuthClient:
         return self._add_credential(
             "enroll", Operation.ENROLL, "authorizer_signature",
             username, authorizer_id, authorizer_signer, new_signer, algorithm, policy, cosigners,
+            expected_head=expected_head,
         )
 
     def revoke(
@@ -202,12 +217,14 @@ class AuthClient:
         authorizer_signer: Signer,
         target_id: str,
         cosigners: CoSigners = (),
+        expected_head: str | None = None,
     ) -> str:
         """Revoke `target_id`, authorized by another (or the same) credential of
         the account (ADR 0009)."""
         started = self._post(
             "/auth/revoke/start", {"username": username, "credential_id": authorizer_id}
         )
+        _check_head(started, expected_head)
         request = SignRequest(
             operation=Operation.REVOKE,
             rp_id=started["rp_id"],
@@ -241,12 +258,14 @@ class AuthClient:
         algorithm: str,
         policy: Policy | None,
         cosigners: CoSigners = (),
+        expected_head: str | None = None,
     ) -> str:
         policy = policy or Policy(rp_id=self.rp_id)
         started = self._post(
             f"/auth/{route}/start",
             {"username": username, "credential_id": authorizer_id, "algorithm": algorithm},
         )
+        _check_head(started, expected_head)
         new_id = new_credential_id()
         new_public = new_signer.create_credential(started["algorithm"], policy, new_id)
         target = MigrationTarget(

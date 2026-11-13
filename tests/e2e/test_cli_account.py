@@ -265,3 +265,22 @@ def test_audit_verifies_the_log_and_pins_its_head(app, tmp_path, monkeypatch, ca
     # The enroll entry signed after entry 0 committed to its hash, so the rewrite
     # breaks that signature's binding (the pinned head would catch it otherwise).
     assert code == 1 and "AUDIT FAILED" in err and ("rewritten" in err or "binding" in err)
+
+
+def test_account_changes_audit_first_and_pin_the_head(app, tmp_path, monkeypatch, capsys):
+    from quantumkey.authenticator.vault import Vault
+
+    laptop, phone = str(tmp_path / "laptop.sqlite3"), str(tmp_path / "phone.sqlite3")
+    token = app.state.rp.issue_invite("alice")
+    _, out, _ = run(monkeypatch, capsys, ["--vault", laptop, "register", "alice", "--invite", token])
+    laptop_id = out.split()[-1]
+    assert Vault(laptop).get_meta(f"log-head:{RP_ID}:alice") is None
+    code, out, err = run(
+        monkeypatch, capsys, ["--vault", laptop, "enroll", "alice", laptop_id, "--new-vault", phone], new_pin="2222"
+    )
+    assert code == 0, err
+    # The enroll audited the one-entry log first and pinned its head.
+    assert Vault(laptop).get_meta(f"log-head:{RP_ID}:alice").startswith("0:")
+    rewrite_history(app, "alice", 0)
+    code, _, err = run(monkeypatch, capsys, ["--vault", laptop, "revoke", "alice", out.split()[1], "--with", laptop_id])
+    assert code == 1 and "AUDIT FAILED" in err  # no change is attempted on a rewritten history

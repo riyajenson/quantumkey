@@ -69,3 +69,18 @@ def test_a_virtual_token_co_signs_to_meet_the_quorum(http, software):
         third = client.enroll("alice", laptop, software, tablet, cosigners=[(key, token)])
         assert client.revoke("alice", laptop, software, third, cosigners=[(key, token)]) == third
         assert http.get(f"/credentials/{third}").json()["status"] == "revoked"
+
+
+def test_the_client_refuses_to_sign_on_a_log_head_it_did_not_verify(http, software):
+    client = AuthClient(http, RP_ID)
+    laptop = client.register("alice", software, invite=invite(http, "alice"))
+    with VirtualToken() as token:
+        key = client.enroll("alice", laptop, software, token)
+        signed = []
+        real_sign = software.sign
+        software.sign = lambda *a: signed.append(a) or real_sign(*a)
+        with pytest.raises(ServerRejected) as error:
+            client.revoke("alice", laptop, software, key, expected_head="00" * 32)
+        assert error.value.code == "unverified_history"
+        assert signed == []  # nothing was signed
+        assert http.get(f"/credentials/{key}").json()["status"] == "active"

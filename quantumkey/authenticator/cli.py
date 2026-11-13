@@ -90,27 +90,51 @@ def _own_credential(args: argparse.Namespace, signer: SoftwareSigner) -> str | N
     return held[0].credential_id if len(held) == 1 else None
 
 
-def _audit(args: argparse.Namespace, client: AuthClient, signer: SoftwareSigner) -> int:
+def _verify(
+    args: argparse.Namespace, client: AuthClient, signer: SoftwareSigner, credential_id: str | None
+):
     """Verify the account log (and the server's credential list against it),
-    then pin the verified head so a later rewrite is detected (ADR 0011)."""
+    then pin the verified head so a later rewrite is detected (ADR 0011).
+    Raises AuditError on a bad log."""
     key = f"log-head:{args.rp_id}:{args.username}"
     pinned = signer.vault.get_meta(key)
-    token = client.login(args.username, signer, _own_credential(args, signer))
+    token = client.login(args.username, signer, credential_id)
     try:
         log = client.account_log(token)
         listing = client.credentials(token)
     finally:
         client.logout(token)
+    seq, _, digest = pinned.partition(":") if pinned else ("", "", "")
+    result = verify_log(
+        log["entries"], args.rp_id, server_credentials=listing,
+        pinned=(int(seq), digest) if pinned else None,
+    )
+    signer.vault.set_meta(key, f"{result.head_seq}:{result.head_hash}")
+    return result
+
+
+def _verified_head(
+    args: argparse.Namespace, client: AuthClient, signer: SoftwareSigner, credential_id: str | None
+) -> str | None:
+    """The log head to sign an account change on: the one just verified, or
+    None when this credential cannot sign in to audit (a recovery credential),
+    in which case the change is signed on the server's head (plan H5)."""
     try:
-        seq, _, digest = pinned.partition(":") if pinned else ("", "", "")
-        result = verify_log(
-            log["entries"], args.rp_id, server_credentials=listing,
-            pinned=(int(seq), digest) if pinned else None,
+        return _verify(args, client, signer, credential_id).head_hash
+    except SigningRefused:
+        print(
+            "note: this credential cannot sign in to audit the log; signing on the server's log head",
+            file=sys.stderr,
         )
+        return None
+
+
+def _audit(args: argparse.Namespace, client: AuthClient, signer: SoftwareSigner) -> int:
+    try:
+        result = _verify(args, client, signer, _own_credential(args, signer))
     except AuditError as exc:
         print(f"AUDIT FAILED: {exc}", file=sys.stderr)
         return 1
-    signer.vault.set_meta(key, f"{result.head_seq}:{result.head_hash}")
     counts: dict[str, int] = {}
     for status in result.statuses.values():
         counts[status] = counts.get(status, 0) + 1
@@ -259,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
                 finally:
                     client.logout(token)
             elif args.command == "enroll":
+                head = _verified_head(args, client, signer, args.credential_id)
                 new_signer = SoftwareSigner(args.new_vault, _new_pin())
                 policy = (
                     Policy(
@@ -271,14 +296,15 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 new_id = client.enroll(
                     args.username, args.credential_id, signer, new_signer, args.algorithm, policy,
-                    _cosigners(args.cosign_vault),
+                    _cosigners(args.cosign_vault), expected_head=head,
                 )
                 kind = " (recovery credential: keep this vault offline)" if args.recovery else ""
                 print(f"enrolled {new_id} in {args.new_vault}{kind}{_pending(client.last_change)}")
             elif args.command == "revoke":
+                head = _verified_head(args, client, signer, args.authorizer_id)
                 client.revoke(
                     args.username, args.authorizer_id, signer, args.target_id,
-                    _cosigners(args.cosign_vault),
+                    _cosigners(args.cosign_vault), expected_head=head,
                 )
                 pending = _pending(client.last_change)
                 print(f"revoke of {args.target_id}{pending}" if pending else f"revoked {args.target_id}")
@@ -287,15 +313,21 @@ def main(argv: list[str] | None = None) -> int:
                 if authorizer is None:
                     print("error: this vault holds several credentials; pass --with", file=sys.stderr)
                     return 1
-                print(f"vetoed {client.veto(args.username, authorizer, signer, args.change_id)}")
+                head = _verified_head(args, client, signer, authorizer)
+                vetoed = client.veto(args.username, authorizer, signer, args.change_id, expected_head=head)
+                print(f"vetoed {vetoed}")
             elif args.command == "migrate":
+                head = _verified_head(args, client, signer, args.credential_id)
                 with VirtualToken() as token:
                     new_id = client.migrate(
-                        args.username, args.credential_id, signer, token
+                        args.username, args.credential_id, signer, token, expected_head=head
                     )
                     print("migrated to virtual-token credential", new_id)
                     client.login(args.username, token)
                     print("login with migrated credential ok")
+    except AuditError as exc:
+        print(f"AUDIT FAILED: {exc}; no change was made", file=sys.stderr)
+        return 1
     except (ServerRejected, SigningRefused, VaultError, httpx.HTTPError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
