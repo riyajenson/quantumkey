@@ -313,6 +313,12 @@ class RelyingParty:
                         created_at=now,
                     )
                 )
+                self._append_log(session, challenge.username, "register", {
+                    "new": self._new_credential(
+                        credential_id, challenge.algorithm, public_key, policy_bytes
+                    ),
+                    "signatures": [self._evidence(credential_id, message, signature)],
+                })
         except IntegrityError as exc:
             raise ProtocolError("already_registered", 409) from exc
 
@@ -457,9 +463,9 @@ class RelyingParty:
         extra: bytes,
         authorizer_signature: bytes,
         cosignatures: list[tuple[str, bytes]],
-    ) -> tuple[str, str, int]:
+    ) -> tuple[str, str, int, list[dict]]:
         """Check the authorizer and co-signers of an account change; return
-        (username, authorizer id, delay). Every signer must be a distinct active
+        (username, authorizer id, delay, evidence for the log). Every signer must be a distinct active
         credential of the account whose policy allows `operation` and whose
         signature over the operation's message verifies. Together they must
         number min(largest quorum among them, active credentials) (plan B1);
@@ -473,7 +479,7 @@ class RelyingParty:
             if cosigner.username != authorizer.username:
                 raise ProtocolError("unknown_credential", 404)
             signers.append((cosigner, signature))
-        quorum, delay, valid = 1, 0, True
+        quorum, delay, valid, evidence = 1, 0, True, []
         for credential, signature in signers:
             self._enforce_server_policy(credential, operation)
             policy = Policy.from_bytes(credential.policy)
@@ -483,6 +489,7 @@ class RelyingParty:
                 credential.policy_hash, extra=extra,
             )
             valid = crypto.verify(credential.algorithm, credential.public_key, signed, signature) and valid
+            evidence.append(self._evidence(credential.credential_id, signed, signature))
         if not valid:
             raise ProtocolError("invalid_signature", 401)
         active = session.scalar(
@@ -494,7 +501,7 @@ class RelyingParty:
             # Migration takes no co-signatures, so it is simply not allowed here.
             code = "policy_violation" if operation is Operation.MIGRATE else "quorum_not_met"
             raise ProtocolError(code, 403)
-        return authorizer.username, authorizer.credential_id, delay
+        return authorizer.username, authorizer.credential_id, delay, evidence
 
     def _start_account_change(
         self, purpose: str, username: str, credential_id: str, algorithm: str
@@ -578,7 +585,7 @@ class RelyingParty:
         self._check_key(challenge.algorithm, new_public_key)
         new_policy = self._parse_policy(new_policy_bytes)
         with Session(self.engine) as session:
-            username, authorizer_id, delay = self._verify_signers(
+            username, authorizer_id, delay, evidence = self._verify_signers(
                 session, challenge, operation,
                 migration_binding(
                     new_credential_id, challenge.algorithm, new_public_key, new_policy.digest()
@@ -600,9 +607,12 @@ class RelyingParty:
         )
         if not crypto.verify(challenge.algorithm, new_public_key, proof, new_signature):
             raise ProtocolError("invalid_signature", 401)
+        evidence.append(self._evidence(new_credential_id, proof, new_signature))
         now = self.clock()
+        change = None
         try:
             with Session(self.engine) as session, session.begin():
+                self._lock_account(session, username)
                 if operation is Operation.MIGRATE:
                     result = session.execute(
                         update(Credential)
@@ -635,6 +645,15 @@ class RelyingParty:
                     change = self._record_change(
                         session, username, "enroll", authorizer_id, new_credential_id, now, delay
                     )
+                self._append_log(session, username, operation.name.lower(), {
+                    "authorizer_id": authorizer_id,
+                    "new": self._new_credential(
+                        new_credential_id, challenge.algorithm, new_public_key, new_policy_bytes
+                    ),
+                    "status": "pending" if delay else "active",
+                    **({"change_id": change, "effective_at": now + delay} if delay else {}),
+                    "signatures": evidence,
+                })
         except IntegrityError as exc:
             raise ProtocolError("already_registered", 409) from exc
         if delay:
@@ -662,7 +681,7 @@ class RelyingParty:
         self._check_ids(target_id)
         challenge = self._consume(transaction_id, "revoke")
         with Session(self.engine) as session:
-            username, authorizer_id, delay = self._verify_signers(
+            username, authorizer_id, delay, evidence = self._verify_signers(
                 session, challenge, Operation.REVOKE, revocation_binding(target_id),
                 signature, list(cosignatures),
             )
@@ -690,12 +709,22 @@ class RelyingParty:
             )
             if remaining <= 1:
                 raise ProtocolError("last_credential", 409)
+            change = None
             if delay:
                 change = self._record_change(
                     session, username, "revoke", authorizer_id, target_id, now, delay
                 )
-                return ChangeResult(target_id, "pending", change, now + delay)
-            self._revoke(session, target_id)
+            else:
+                self._revoke(session, target_id)
+            self._append_log(session, username, "revoke", {
+                "authorizer_id": authorizer_id,
+                "target_id": target_id,
+                "status": "pending" if delay else "revoked",
+                **({"change_id": change, "effective_at": now + delay} if delay else {}),
+                "signatures": evidence,
+            })
+        if delay:
+            return ChangeResult(target_id, "pending", change, now + delay)
         return ChangeResult(target_id, "revoked")
 
     # -- pending changes (plan A3) ------------------------------------------------------
@@ -706,6 +735,23 @@ class RelyingParty:
         session.execute(
             update(User).where(User.username == username).values(username=User.username)
         )
+
+    @staticmethod
+    def _evidence(credential_id: str, message: bytes, signature: bytes) -> dict:
+        return {
+            "credential_id": credential_id,
+            "message": crypto.b64e(message),
+            "signature": crypto.b64e(signature),
+        }
+
+    @staticmethod
+    def _new_credential(credential_id: str, algorithm: str, public_key: bytes, policy: bytes) -> dict:
+        return {
+            "credential_id": credential_id,
+            "algorithm": algorithm,
+            "public_key": crypto.b64e(public_key),
+            "policy": crypto.b64e(policy),
+        }
 
     def _append_log(self, session: Session, username: str, kind: str, fields: dict) -> str:
         """Append an entry to the account's hash-chained log and return its hash.
@@ -812,6 +858,10 @@ class RelyingParty:
                     new.status = "cancelled"
             change.status = outcome
             change.resolved_at = now
+            self._append_log(
+                session, change.username, "apply" if outcome == "applied" else "fail",
+                {"change_id": change.change_id},
+            )
 
     def veto_start(self, username: str, authorizer_id: str) -> Started:
         return self._start_account_change("veto", username, authorizer_id, crypto.DEFAULT_ALGORITHM)
@@ -835,7 +885,7 @@ class RelyingParty:
                 extra=veto_binding(change_id),
             )
             valid = crypto.verify(authorizer.algorithm, authorizer.public_key, message, signature)
-            username = authorizer.username
+            username, vetoer_id = authorizer.username, authorizer.credential_id
         if not valid:
             raise ProtocolError("invalid_signature", 401)
         now = self.clock()
@@ -850,6 +900,10 @@ class RelyingParty:
                 new = session.get(Credential, change.target_id)
                 if new is not None and new.status == "pending":
                     new.status = "cancelled"
+            self._append_log(session, username, "veto", {
+                "change_id": change_id,
+                "signatures": [self._evidence(vetoer_id, message, signature)],
+            })
         return change_id
 
     def account_pending_changes(self, token: str) -> list[dict]:

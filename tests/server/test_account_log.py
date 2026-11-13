@@ -73,3 +73,115 @@ def test_concurrent_appends_to_one_account_stay_gap_free(client):
     rows = entries(client)
     assert [r.seq for r in rows] == list(range(len(rows)))
     assert len(rows) >= 8
+
+
+# -- L2: every account change is logged with its evidence ------------------------------
+
+import json  # noqa: E402
+
+from quantumkey import crypto  # noqa: E402
+from quantumkey.protocol.policy import RECOVERY_OPS, Policy  # noqa: E402
+from tests.helpers import new_cred  # noqa: E402
+from tests.server.test_account_changes import enroll, revoke  # noqa: E402
+from tests.server.test_delayed_changes import veto  # noqa: E402
+
+DAY = 24 * 3600
+
+
+def log(client, username="alice"):
+    return [json.loads(r.entry) for r in entries(client, username)]
+
+
+def assert_evidence_verifies(entries_):
+    """Every signature verifies under the key the log introduced for its signer."""
+    keys = {}
+    for entry in entries_:
+        if "new" in entry:
+            new = entry["new"]
+            keys[new["credential_id"]] = (new["algorithm"], crypto.b64d(new["public_key"]))
+        for evidence in entry.get("signatures", []):
+            algorithm, public_key = keys[evidence["credential_id"]]
+            assert crypto.verify(
+                algorithm, public_key, crypto.b64d(evidence["message"]), crypto.b64d(evidence["signature"])
+            ), (entry["kind"], evidence["credential_id"])
+
+
+def test_registration_is_the_first_entry(client):
+    cred = register(client, "alice")
+    (entry,) = log(client)
+    assert (entry["seq"], entry["prev"], entry["kind"], entry["rp_id"]) == (0, GENESIS, "register", RP_ID)
+    assert entry["new"]["credential_id"] == cred.credential_id
+    assert crypto.b64d(entry["new"]["public_key"]) == cred.public_key
+    assert crypto.b64d(entry["new"]["policy"]) == cred.policy.canonical_bytes()
+    assert [s["credential_id"] for s in entry["signatures"]] == [cred.credential_id]
+    assert_evidence_verifies([entry])
+
+
+def test_enrollment_logs_the_authorizer_and_the_new_keys_proof(client):
+    first = register(client, "alice")
+    second, _ = enroll(client, "alice", first)
+    entry = log(client)[1]
+    assert (entry["kind"], entry["status"], entry["authorizer_id"]) == ("enroll", "active", first.credential_id)
+    assert [s["credential_id"] for s in entry["signatures"]] == [first.credential_id, second.credential_id]
+    assert_evidence_verifies(log(client))
+
+
+def test_revocation_veto_and_pending_changes_are_logged(client, clock):
+    daily = register(client, "alice")
+    backup, _ = enroll(
+        client, "alice", daily,
+        new=new_cred(policy=Policy(rp_id=RP_ID, allowed_ops=RECOVERY_OPS, delay_seconds=DAY)),
+    )
+    phone, _ = enroll(client, "alice", daily)
+    pending_change = revoke(client, "alice", backup, phone.credential_id).json()["change_id"]
+    thief, response = enroll(client, "alice", backup)
+    veto(client, "alice", daily, response.json()["change_id"])
+    clock.now += DAY
+    client.get(f"/credentials/{phone.credential_id}")  # applies the due revocation
+    kinds = [(e["kind"], e.get("status"), e.get("change_id")) for e in log(client)]
+    assert kinds[:3] == [("register", None, None), ("enroll", "active", None), ("enroll", "active", None)]
+    assert kinds[3] == ("revoke", "pending", pending_change)
+    assert kinds[4][:2] == ("enroll", "pending")
+    assert kinds[5] == ("veto", None, response.json()["change_id"])
+    assert kinds[6] == ("apply", None, pending_change)
+    assert len(kinds) == 7
+    assert_evidence_verifies(log(client))
+
+
+def test_immediate_revocation_and_failed_changes_are_logged(client, clock):
+    daily = register(client, "alice")
+    backup, _ = enroll(
+        client, "alice", daily,
+        new=new_cred(policy=Policy(rp_id=RP_ID, allowed_ops=RECOVERY_OPS, delay_seconds=DAY)),
+    )
+    change = revoke(client, "alice", backup, daily.credential_id).json()["change_id"]
+    revoke(client, "alice", daily, backup.credential_id)  # the backup is gone first
+    clock.now += DAY
+    client.get(f"/credentials/{daily.credential_id}")
+    kinds = [(e["kind"], e.get("status"), e.get("target_id"), e.get("change_id")) for e in log(client)]
+    assert kinds[3] == ("revoke", "revoked", backup.credential_id, None)
+    assert kinds[4] == ("fail", None, None, change)
+
+
+def test_migration_is_logged(client):
+    from quantumkey.protocol.message import Operation
+    from tests.helpers import migrate_body, migration_signatures
+
+    old = register(client, "alice")
+    new = new_cred()
+    started = client.post(
+        "/auth/migrate/start", json={"username": "alice", "credential_id": old.credential_id}
+    ).json()
+    client.post("/auth/migrate/complete", json=migrate_body(started, new, *migration_signatures(started, old, new)))
+    entry = log(client)[1]
+    assert (entry["kind"], entry["authorizer_id"], entry["new"]["credential_id"]) == (
+        "migrate", old.credential_id, new.credential_id,
+    )
+    assert_evidence_verifies(log(client))
+
+
+def test_each_account_has_its_own_chain(client):
+    register(client, "alice")
+    register(client, "bob")
+    assert [e["seq"] for e in log(client, "alice")] == [0]
+    assert [e["seq"] for e in log(client, "bob")] == [0]
