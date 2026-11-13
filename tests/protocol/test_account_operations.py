@@ -59,3 +59,20 @@ def test_veto_binding_is_change_specific():
 def test_policy_still_rejects_unknown_operations():
     with pytest.raises(PolicyError):
         Policy(rp_id="rp", allowed_ops=("login", "delete_account"))
+
+
+def test_history_binding_commits_to_both_the_head_and_the_base():
+    import hashlib
+
+    from quantumkey.protocol.migration import history_binding
+
+    base, head = revocation_binding("cred-a"), "ab" * 32
+    bound = history_binding(base, head)
+    assert bound == hashlib.sha256(b"history\x00" + bytes.fromhex(head) + base).digest()
+    assert bound != base
+    assert bound != history_binding(base, "cd" * 32)
+    assert bound != history_binding(revocation_binding("cred-b"), head)
+    with pytest.raises(ValueError):
+        history_binding(base, "not-hex")
+    with pytest.raises(ValueError):
+        history_binding(base, "ab" * 31)

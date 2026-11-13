@@ -29,3 +29,12 @@ def veto_binding(change_id: str) -> bytes:
     The tag keeps it distinct from revocation_binding of an equal string."""
     change = change_id.encode()
     return hashlib.sha256(b"veto\x00" + struct.pack(">I", len(change)) + change).digest()
+
+
+def history_binding(base: bytes, head: str) -> bytes:
+    """Bind an account-change binding to the account-log head it acts on
+    (plan H1): SHA-256 over a tag, the 32-byte head and the base binding."""
+    head_bytes = bytes.fromhex(head)
+    if len(head_bytes) != 32:
+        raise ValueError("a log head is 32 bytes")
+    return hashlib.sha256(b"history\x00" + head_bytes + base).digest()
