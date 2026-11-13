@@ -23,7 +23,9 @@ from quantumkey import crypto
 from quantumkey.protocol.message import Operation, SignedMessage
 from quantumkey.protocol.migration import migration_binding, revocation_binding, veto_binding
 from quantumkey.protocol.policy import Policy, PolicyError
+from quantumkey.protocol.account_log import GENESIS, encode_entry, entry_hash
 from quantumkey.server.models import (
+    AccountLogEntry,
     AuthSession,
     Base,
     Challenge,
@@ -704,6 +706,30 @@ class RelyingParty:
         session.execute(
             update(User).where(User.username == username).values(username=User.username)
         )
+
+    def _append_log(self, session: Session, username: str, kind: str, fields: dict) -> str:
+        """Append an entry to the account's hash-chained log and return its hash.
+        The caller holds the account lock (or created the account in this
+        transaction), so sequence numbers have no gaps."""
+        last = session.scalars(
+            select(AccountLogEntry)
+            .where(AccountLogEntry.username == username)
+            .order_by(AccountLogEntry.seq.desc())
+            .limit(1)
+        ).first()
+        seq, previous = (0, GENESIS) if last is None else (last.seq + 1, last.entry_hash)
+        now = self.clock()
+        data = encode_entry(
+            {"seq": seq, "prev": previous, "time": now, "rp_id": self.rp_id, "kind": kind, **fields}
+        )
+        digest = entry_hash(previous, data)
+        session.add(
+            AccountLogEntry(
+                username=username, seq=seq, entry=data.decode("utf-8"), entry_hash=digest,
+                created_at=now,
+            )
+        )
+        return digest
 
     @staticmethod
     def _revoke(session: Session, credential_id: str) -> None:

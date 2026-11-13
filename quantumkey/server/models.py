@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Float, LargeBinary, String
+from sqlalchemy import Float, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -89,3 +89,16 @@ class PendingChange(Base):
     effective_at: Mapped[float] = mapped_column(Float, nullable=False, index=True)
     created_at: Mapped[float] = mapped_column(Float, nullable=False)
     resolved_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class AccountLogEntry(Base):
+    """One entry of an account's hash-chained change log (ADR 0011). `entry` is
+    the exact canonical JSON whose bytes the hash covers."""
+
+    __tablename__ = "account_log"
+
+    username: Mapped[str] = mapped_column(String(64), primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    entry: Mapped[str] = mapped_column(Text, nullable=False)
+    entry_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[float] = mapped_column(Float, nullable=False)
