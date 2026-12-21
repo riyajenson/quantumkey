@@ -52,7 +52,8 @@ then 7 fields, each a 4-byte big-endian length + bytes, in this order:
 | POST | `/auth/revoke/complete` | `{transaction_id, target_credential_id, signature, cosignatures?}` | `{credential_id, status: "revoked"}`, or `{credential_id, status: "pending", change_id, effective_at}` |
 | POST | `/auth/veto/start` | `{username, credential_id}` (`credential_id` vetoes) | started object incl. the vetoer's `credential_id` |
 | POST | `/auth/veto/complete` | `{transaction_id, change_id, signature}` | `{change_id, status: "vetoed"}` |
-| GET | `/credentials/{id}` | — | `{credential_id, status, replaced_by, device_id}` |
+
+There is no unauthenticated credential-status route (removed 2026-12-21, R-18): a session lists its own account's credentials with `GET /auth/credentials`, and the operator reads any credential with `python -m quantumkey.server.admin status <credential-id>`.
 
 The started object is `{protocol_version, operation, rp_id, transaction_id, challenge, expires_at, algorithm[, credential_id]}`. Starts of `migrate`, `enroll`, `revoke` and `veto` also return `log_head`: the account-log head the change must be signed over.
 
@@ -101,4 +102,4 @@ The started object is `{protocol_version, operation, rp_id, transaction_id, chal
 
 ## 6. Open items
 
-Rate limits shared across server processes, account recovery, and user-enumeration resistance at `/auth/login/start`.
+Rate limits shared across server processes; account recovery once every device and every recovery credential is lost; user-enumeration resistance at `/auth/login/start` (R-15); a protocol-level user-presence/verification flag (FR-14, R-17).
