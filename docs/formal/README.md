@@ -12,9 +12,11 @@ python docs/formal/check_mutants.py                      # negative control (bel
 
 Behind a TLS-inspecting proxy add `--secret id=extra_ca,src=<root-ca.pem>` to the build, as for the main image.
 
-## Results (2026-11-13, 16 s)
+## Results (claimed 2026-11-13; verification pending)
 
-| Lemma | Property | Result |
+**Verification pending.** The table below records what a run on 2026-11-13 reported, but no prover output was committed with it, so it is not yet evidence. A rerun whose full output is committed in this directory replaces this note.
+
+| Lemma | Property | Claimed result |
 |---|---|---|
 | `login_executable`, `enroll_executable`, `revoke_executable`, `veto_executable` | Each honest flow can complete with nothing compromised (the model is not vacuous) | verified |
 | `login_agreement` | An accepted login was signed by that device, for this relying party, transaction and challenge, unless the device was compromised | verified |
@@ -31,7 +33,7 @@ Behind a TLS-inspecting proxy add `--secret id=extra_ca,src=<root-ca.pem>` to th
 
 `check_mutants.py` removes one server check at a time; Tamarin must then find an attack:
 
-| Mutant | Lemma | Result |
+| Mutant | Lemma | Claimed result |
 |---|---|---|
 | Revoke no longer requires two *distinct* signers | `revoke_needs_both_signers` | falsified (12 steps) |
 | Login no longer checks the operation it was signed for | `login_agreement` | falsified (10 steps) |
