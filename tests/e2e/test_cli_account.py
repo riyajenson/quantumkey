@@ -325,3 +325,51 @@ def test_audit_refuses_a_log_the_server_fabricated(app, tmp_path, monkeypatch, c
     code, _, err = run(monkeypatch, capsys, ["--vault", laptop, "audit", "alice"])
     assert code == 1
     assert "this device's credential" in err
+
+
+def test_a_refused_registration_leaves_no_credential_in_the_vault(app, tmp_path, monkeypatch, capsys):
+    from quantumkey.server.service import ProtocolError
+
+    laptop = str(tmp_path / "laptop.sqlite3")
+    token = app.state.rp.issue_invite("alice")
+    # The signer refuses: the policy names another relying party than the server's.
+    code, _, _ = run(
+        monkeypatch, capsys,
+        ["--rp-id", "elsewhere.example", "--vault", laptop, "register", "alice", "--invite", token],
+    )
+    assert code == 1
+    assert Vault(laptop).list_credentials() == []
+
+    # The server refuses register/complete.
+    def refuse(*_args, **_kwargs):
+        raise ProtocolError("invalid_invite", 403)
+
+    real = app.state.rp.register_complete
+    monkeypatch.setattr(app.state.rp, "register_complete", refuse)
+    code, _, err = run(monkeypatch, capsys, ["--vault", laptop, "register", "alice", "--invite", token])
+    assert code == 1 and "invalid_invite" in err
+    assert Vault(laptop).list_credentials() == []
+
+    # The invite was not spent, so a retry against the honest server succeeds.
+    monkeypatch.setattr(app.state.rp, "register_complete", real)
+    code, _, _ = run(monkeypatch, capsys, ["--vault", laptop, "register", "alice", "--invite", token])
+    assert code == 0 and len(Vault(laptop).list_credentials()) == 1
+
+
+def test_a_refused_enrollment_leaves_no_credential_in_the_new_vault(app, tmp_path, monkeypatch, capsys):
+    from quantumkey.server.service import ProtocolError
+
+    laptop, phone = str(tmp_path / "laptop.sqlite3"), str(tmp_path / "phone.sqlite3")
+    token = app.state.rp.issue_invite("alice")
+    laptop_id = run(monkeypatch, capsys, ["--vault", laptop, "register", "alice", "--invite", token])[1].split()[-1]
+
+    def refuse(*_args, **_kwargs):
+        raise ProtocolError("quorum_not_met", 403)
+
+    monkeypatch.setattr(app.state.rp, "enroll_complete", refuse)
+    code, _, err = run(
+        monkeypatch, capsys,
+        ["--vault", laptop, "enroll", "alice", laptop_id, "--new-vault", phone], new_pin="2222",
+    )
+    assert code == 1 and "quorum_not_met" in err
+    assert Vault(phone).list_credentials() == []

@@ -8,7 +8,13 @@ import secrets
 from typing import Any, Sequence
 
 from quantumkey import crypto
-from quantumkey.authenticator.core import ACCOUNT_CHANGES, MigrationTarget, SignRequest, Signer
+from quantumkey.authenticator.core import (
+    ACCOUNT_CHANGES,
+    MigrationTarget,
+    SignRequest,
+    Signer,
+    SigningRefused,
+)
 from quantumkey.protocol.message import Operation
 from quantumkey.protocol.policy import Policy
 
@@ -34,6 +40,14 @@ def _cosign(cosigners: CoSigners, request: SignRequest) -> list[dict]:
         {"credential_id": credential_id, "signature": crypto.b64e(signer.sign(credential_id, request))}
         for credential_id, signer in cosigners
     ]
+
+
+def _discard(signer: Signer, credential_id: str) -> None:
+    """Remove a credential the server refused, if the signer stores it (the
+    software vault does; the virtual token forgets its keys when it exits)."""
+    delete = getattr(signer, "delete_credential", None)
+    if delete is not None:
+        delete(credential_id)
 
 
 def _check_head(started: dict, expected_head: str | None) -> None:
@@ -99,18 +113,25 @@ class AuthClient:
         )
         credential_id = new_credential_id()
         public = signer.create_credential(started["algorithm"], policy, credential_id)
-        signature = signer.sign(credential_id, self._request(Operation.REGISTER, started))
-        self._post(
-            "/auth/register/complete",
-            {
-                "transaction_id": started["transaction_id"],
-                "credential_id": credential_id,
-                "public_key": crypto.b64e(public.public_key),
-                "policy": crypto.b64e(policy.canonical_bytes()),
-                "signature": crypto.b64e(signature),
-                "device_id": signer.device_id,
-            },
-        )
+        try:
+            signature = signer.sign(credential_id, self._request(Operation.REGISTER, started))
+            self._post(
+                "/auth/register/complete",
+                {
+                    "transaction_id": started["transaction_id"],
+                    "credential_id": credential_id,
+                    "public_key": crypto.b64e(public.public_key),
+                    "policy": crypto.b64e(policy.canonical_bytes()),
+                    "signature": crypto.b64e(signature),
+                    "device_id": signer.device_id,
+                },
+            )
+        except (SigningRefused, ServerRejected):
+            # A definite refusal: the server holds no such credential, so keep
+            # none locally. On a transport error the outcome is unknown (the
+            # server may have stored it), so the credential is kept.
+            _discard(signer, credential_id)
+            raise
         return credential_id
 
     def login(self, username: str, signer: Signer, credential_id: str | None = None) -> str:
@@ -271,23 +292,27 @@ class AuthClient:
         _check_head(started, expected_head)
         new_id = new_credential_id()
         new_public = new_signer.create_credential(started["algorithm"], policy, new_id)
-        target = MigrationTarget(
-            new_id, new_public.algorithm, new_public.public_key, policy.digest()
-        )
-        request = self._request(operation, started, target)
-        authorizer_signature = authorizer_signer.sign(authorizer_id, request)
-        new_signature = new_signer.sign(new_id, self._request(Operation.REGISTER, started))
-        self.last_change = self._post(
-            f"/auth/{route}/complete",
-            {
-                "transaction_id": started["transaction_id"],
-                "new_credential_id": new_id,
-                "new_public_key": crypto.b64e(new_public.public_key),
-                "new_policy": crypto.b64e(policy.canonical_bytes()),
-                signature_field: crypto.b64e(authorizer_signature),
-                "new_signature": crypto.b64e(new_signature),
-                "new_device_id": new_signer.device_id,
-                **({"cosignatures": _cosign(cosigners, request)} if cosigners else {}),
-            },
-        )
+        try:
+            target = MigrationTarget(
+                new_id, new_public.algorithm, new_public.public_key, policy.digest()
+            )
+            request = self._request(operation, started, target)
+            authorizer_signature = authorizer_signer.sign(authorizer_id, request)
+            new_signature = new_signer.sign(new_id, self._request(Operation.REGISTER, started))
+            self.last_change = self._post(
+                f"/auth/{route}/complete",
+                {
+                    "transaction_id": started["transaction_id"],
+                    "new_credential_id": new_id,
+                    "new_public_key": crypto.b64e(new_public.public_key),
+                    "new_policy": crypto.b64e(policy.canonical_bytes()),
+                    signature_field: crypto.b64e(authorizer_signature),
+                    "new_signature": crypto.b64e(new_signature),
+                    "new_device_id": new_signer.device_id,
+                    **({"cosignatures": _cosign(cosigners, request)} if cosigners else {}),
+                },
+            )
+        except (SigningRefused, ServerRejected):
+            _discard(new_signer, new_id)  # refused: the new vault keeps no orphan
+            raise
         return new_id
