@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, account-log]
 
 env:
   LIBOQS_VERSION: "0.16.0"
