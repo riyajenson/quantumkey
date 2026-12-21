@@ -188,8 +188,10 @@ def test_a_fork_that_hides_an_entry_is_provable_without_a_pinned_head(client, cl
 def fabricated_account(tmp_path, clock):
     """What a dishonest server can build without any device: a fresh, fully
     valid history for "alice" whose only credential is a key it made itself."""
-    (tmp_path / "fake").mkdir(exist_ok=True)
-    other = TestClient(create_app(database_url(tmp_path / "fake"), rp_id=RP_ID, clock=clock))
+    # Its own SQLite file even when the suite runs on PostgreSQL: the shared test
+    # database would otherwise be emptied under the honest server.
+    url = "sqlite:///" + (tmp_path / "fabricated-rp.sqlite3").as_posix()
+    other = TestClient(create_app(url, rp_id=RP_ID, clock=clock))
     fake = register(other, "alice")
     headers = session_for(other, "alice", fake)
     log = other.get("/auth/log", headers=headers).json()
