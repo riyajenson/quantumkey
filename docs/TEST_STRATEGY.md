@@ -30,6 +30,6 @@
 
 ## Not yet covered
 
-Coverage-guided fuzzing (seeded random and mutation fuzzing is in `tests/protocol/test_fuzz.py`); load tests; cross-checking ML-DSA key generation and signing against a second implementation (verification is checked against NIST's ACVP vectors, E-03). Formal analysis of the signature binding is in `docs/formal/` (Tamarin; output committed), not in the pytest suite.
+Coverage-guided fuzzing (seeded random and mutation fuzzing is in `tests/protocol/test_fuzz.py`); coverage of the ACVP internal and pre-hash interfaces (QuantumKey uses only the external, pure one). Load tests (`quantumkey.loadtest`) and the OpenSSL cross-check (`scripts/crosscheck_openssl.py`) need a running server or Docker and are not in the pytest suite. Formal analysis of the signature binding is in `docs/formal/` (Tamarin; output committed), not in the pytest suite.
 
 **PostgreSQL runs (2026-11-12).** `tests/conftest.py` closes every relying-party database engine after each test, so the server suite no longer exhausts PostgreSQL's connections (it did once it passed about 75 tests), and the Phase 2 end-to-end test empties the database before each of its runs. At that time (on `main`) the whole suite (303 tests) passed against PostgreSQL 17 three times in a row on one database, leaving no connections open. That run predates the account-log work (Alembic 0007 and 0008). CI still runs only `tests/server` against PostgreSQL.
