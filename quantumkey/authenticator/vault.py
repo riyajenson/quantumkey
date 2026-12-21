@@ -58,7 +58,10 @@ class KdfParams:
             raise VaultError(f"KDF parameters out of range: {values}")
 
 
-DEFAULT_KDF = KdfParams(time_cost=3, memory_kib=65_536, parallelism=1)
+# ADR 0015: 2 passes over 128 MiB, the most work that fits a 250 ms unlock on the CI
+# runner. Credentials sealed under the ADR 0008 default (3 x 64 MiB) keep their
+# stored parameters and still open.
+DEFAULT_KDF = KdfParams(time_cost=2, memory_kib=131_072, parallelism=1)
 _V2_KDF = KdfParams(time_cost=3, memory_kib=65_536, parallelism=1)  # fixed in format v2
 
 

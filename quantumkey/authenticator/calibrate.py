@@ -25,7 +25,7 @@ from typing import Callable
 from quantumkey.authenticator.vault import DEFAULT_KDF, KdfParams, _derive
 
 # Memory sizes: 19 MiB and 46 MiB (OWASP's minimum Argon2id settings use them),
-# 64 MiB (the current default) and 128 MiB.
+# 64 MiB (the ADR 0008 default) and 128 MiB (the ADR 0015 default).
 DEFAULT_GRID = [
     KdfParams(time_cost, memory_kib, 1)
     for memory_kib in (19_456, 47_104, 65_536, 131_072)

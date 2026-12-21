@@ -10,7 +10,7 @@
     python -m quantumkey.authenticator.cli --vault phone.sqlite3 devices alice
     python -m quantumkey.authenticator.cli --vault phone.sqlite3 veto alice <change-id>
     python -m quantumkey.authenticator.cli --vault phone.sqlite3 audit alice
-    python -m quantumkey.authenticator.cli --vault vault.sqlite3 change-pin [--time-cost 3 --memory-kib 65536]
+    python -m quantumkey.authenticator.cli --vault vault.sqlite3 change-pin [--time-cost 2 --memory-kib 131072]
 
 The invite comes from the server operator (`python -m quantumkey.server.admin invite alice`).
 The PIN comes from the QK_PIN environment variable or an interactive prompt,

@@ -39,8 +39,21 @@ def columns(path, sql):
 
 
 def test_format_and_default_parameters():
+    # ADR 0015: the most work that fits a 250 ms unlock on the CI runner.
     assert FORMAT_VERSION == 3
-    assert DEFAULT_KDF == KdfParams(time_cost=3, memory_kib=65_536, parallelism=1)
+    assert DEFAULT_KDF == KdfParams(time_cost=2, memory_kib=131_072, parallelism=1)
+
+
+def test_credentials_sealed_under_the_previous_default_still_open(tmp_path):
+    previous = KdfParams(time_cost=3, memory_kib=65_536, parallelism=1)  # ADR 0008
+    old = Vault(tmp_path / "v.sqlite3", kdf=previous)
+    private_key = put(old, credential_id="old")
+    upgraded = Vault(tmp_path / "v.sqlite3")  # opened with today's default
+    assert upgraded.unlock("1234", "old") == private_key
+    put(upgraded, credential_id="new")
+    assert columns(
+        upgraded.path, "SELECT credential_id, kdf_time_cost, kdf_memory_kib FROM credentials ORDER BY credential_id"
+    ) == [("new", 2, 131_072), ("old", 3, 65_536)]
 
 
 def test_parameters_are_stored_per_credential(tmp_path):
