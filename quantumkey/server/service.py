@@ -40,7 +40,7 @@ from quantumkey.server.models import (
     User,
 )
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2  # ADR 0013: account changes carry the v2 domain tag
 MAX_ID_LENGTH = 64
 INVITE_TTL = 24 * 60 * 60  # seconds
 INVITE_PREFIX = "qki-"
