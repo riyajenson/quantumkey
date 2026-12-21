@@ -1,6 +1,6 @@
-# QuantumKey API and Protocol Contract (v1)
+# QuantumKey API and Protocol Contract (v2)
 
-**Status:** Implemented in `quantumkey/server/app.py` and `quantumkey/server/service.py`, and tested. Protocol version 1. This is a custom protocol, not WebAuthn.
+**Status:** Implemented in `quantumkey/server/app.py` and `quantumkey/server/service.py`, and tested. Protocol version 2 (ADR 0013): register and login messages are unchanged from v1; account changes carry a v2 domain tag. This is a custom protocol, not WebAuthn.
 
 ## 1. Encoding rules
 
@@ -12,7 +12,8 @@
 ## 2. Canonical signed message
 
 ```
-DOMAIN     = "QuantumKey/v1" 0x00
+DOMAIN     = "QuantumKey/v1" 0x00 for register and login,
+             "QuantumKey/v2" 0x00 for migrate, enroll, revoke and veto (ADR 0013)
 operation  = 1 byte: 1 register | 2 login | 3 migrate | 4 enroll | 5 revoke | 6 veto
 then 7 fields, each a 4-byte big-endian length + bytes, in this order:
   rp_id, transaction_id, challenge, credential_id, algorithm, policy_hash, extra
@@ -26,7 +27,7 @@ then 7 fields, each a 4-byte big-endian length + bytes, in this order:
   - **revoke:** `revocation_binding(target_credential_id)`, a length-prefixed SHA-256 of the credential to revoke.
   - **veto:** `veto_binding(change_id)`, a SHA-256 over the tag `"veto" 0x00` and the length-prefixed id of the pending change to cancel.
   - For **migrate**, **enroll**, **revoke** and **veto**, `extra` is `history_binding(base, log_head) = SHA-256("history" 0x00 || log_head || base)`, where `base` is the binding above and `log_head` the account-log head returned by `*/start` (ADR 0012).
-- Fields are capped at 8192 bytes. The parser rejects a wrong domain, unknown operation, truncation and trailing bytes.
+- Fields are capped at 8192 bytes. The parser rejects a wrong domain, a domain that does not match the operation (a v1-tagged account change is refused: ADR 0013), unknown operation, truncation and trailing bytes.
 - The server **always rebuilds** this message from its own records and never accepts one from the client.
 - ML-DSA's FIPS 204 context string is not used. Domain separation is inside the message (see `docs/decisions/0004-canonical-message.md`).
 
