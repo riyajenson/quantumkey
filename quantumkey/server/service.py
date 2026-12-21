@@ -278,7 +278,8 @@ class RelyingParty:
         policy_bytes: bytes,
         signature: bytes,
         device_id: str | None = None,
-    ) -> None:
+    ) -> str:
+        """Create the account and its first credential; return the username."""
         self._check_ids(credential_id)
         if device_id is not None:
             self._check_ids(device_id)
@@ -333,6 +334,7 @@ class RelyingParty:
                 })
         except IntegrityError as exc:
             raise ProtocolError("already_registered", 409) from exc
+        return challenge.username
 
     # -- login -------------------------------------------------------------------
 

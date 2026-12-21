@@ -6,11 +6,15 @@ base64url without padding; non-canonical encodings are rejected.
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 import time
 from typing import Annotated, Callable
 
 from fastapi import FastAPI, Header, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -24,6 +28,9 @@ from quantumkey.server.service import (
     Started,
 )
 
+
+# Operational audit events (ADR 0014): one JSON object per message, no secrets.
+AUDIT_LOGGER = logging.getLogger("quantumkey.audit")
 
 RATE_LIMIT_PER_MINUTE = 60  # POSTs under /auth/ per client IP
 MAX_BODY_BYTES = 64 * 1024  # the largest valid request (migrate, ML-DSA-87) is ~20 KB
@@ -194,12 +201,30 @@ def create_app(
     )
     app = FastAPI(title="QuantumKey relying party (research prototype)")
     app.state.rp = rp
+
+    def emit(event: str, client: str, **fields: object) -> None:
+        """Write one audit event. Callers pass identifiers and codes only: never an
+        invite, session token, signature, key or challenge."""
+        AUDIT_LOGGER.info(json.dumps({"event": event, "time": clock(), "client": client, **fields}))
+
+    def peer(request: Request) -> str:
+        return request.client.host if request.client else "unknown"
+
     limiter = RateLimiter(rate_limit, 60.0, clock) if rate_limit is not None else None
-    app.add_middleware(RequestGuard, limiter=limiter, max_body=max_body)
+    app.add_middleware(
+        RequestGuard, limiter=limiter, max_body=max_body,
+        audit=lambda event, client, route: emit(event, client, route=route),
+    )
 
     @app.exception_handler(ProtocolError)
-    async def protocol_error(_: Request, exc: ProtocolError) -> JSONResponse:
+    async def protocol_error(request: Request, exc: ProtocolError) -> JSONResponse:
+        emit("refused", peer(request), route=request.url.path, status=exc.status, code=exc.code)
         return JSONResponse(status_code=exc.status, content={"error": exc.code})
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+        emit("refused", peer(request), route=request.url.path, status=422, code="invalid_request")
+        return await request_validation_exception_handler(request, exc)
 
     @app.get("/health")
     def health() -> dict:
@@ -210,8 +235,8 @@ def create_app(
         return _started(rp, "register", rp.register_start(body.username, body.invite, body.algorithm))
 
     @app.post("/auth/register/complete", status_code=201)
-    def register_complete(body: RegisterComplete) -> dict:
-        rp.register_complete(
+    def register_complete(body: RegisterComplete, request: Request) -> dict:
+        username = rp.register_complete(
             body.transaction_id,
             body.credential_id,
             _decode(body.public_key),
@@ -219,6 +244,7 @@ def create_app(
             _decode(body.signature),
             body.device_id,
         )
+        emit("register", peer(request), username=username, credential_id=body.credential_id)
         return {"credential_id": body.credential_id, "status": "active"}
 
     @app.post("/auth/login/start")
@@ -226,10 +252,12 @@ def create_app(
         return _started(rp, "login", rp.login_start(body.username, body.credential_id))
 
     @app.post("/auth/login/complete")
-    def login_complete(body: LoginComplete) -> dict:
+    def login_complete(body: LoginComplete, request: Request) -> dict:
         token = rp.login_complete(
             body.transaction_id, body.credential_id, _decode(body.signature)
         )
+        username, _, _ = rp.session_info(token)
+        emit("login", peer(request), username=username, credential_id=body.credential_id)
         return {"authenticated": True, "session_token": token}
 
     @app.get("/auth/session")
@@ -250,8 +278,13 @@ def create_app(
         return rp.account_log(_bearer(authorization))
 
     @app.post("/auth/logout")
-    def logout(_: Empty, authorization: Annotated[str | None, Header()] = None) -> dict:
-        rp.logout(_bearer(authorization))
+    def logout(
+        _: Empty, request: Request, authorization: Annotated[str | None, Header()] = None
+    ) -> dict:
+        token = _bearer(authorization)
+        username, credential_id, _ = rp.session_info(token)
+        rp.logout(token)
+        emit("logout", peer(request), username=username, credential_id=credential_id)
         return {"status": "logged_out"}
 
     @app.post("/auth/migrate/start")
@@ -261,7 +294,7 @@ def create_app(
         )
 
     @app.post("/auth/migrate/complete")
-    def migrate_complete(body: MigrateComplete) -> dict:
+    def migrate_complete(body: MigrateComplete, request: Request) -> dict:
         new_id = rp.migrate_complete(
             body.transaction_id,
             body.new_credential_id,
@@ -271,6 +304,7 @@ def create_app(
             _decode(body.new_signature),
             body.new_device_id,
         )
+        emit("migrate", peer(request), credential_id=new_id, status="active")
         return {"credential_id": new_id, "status": "active"}
 
     @app.post("/auth/enroll/start")
@@ -280,9 +314,9 @@ def create_app(
         )
 
     @app.post("/auth/enroll/complete")
-    def enroll_complete(body: EnrollComplete) -> dict:
+    def enroll_complete(body: EnrollComplete, request: Request) -> dict:
         return _change(
-            rp.enroll_complete(
+            emit_change("enroll", request, rp.enroll_complete(
                 body.transaction_id,
                 body.new_credential_id,
                 _decode(body.new_public_key),
@@ -291,7 +325,7 @@ def create_app(
                 _decode(body.new_signature),
                 body.new_device_id,
                 _cosignatures(body.cosignatures),
-            )
+            ))
         )
 
     @app.post("/auth/revoke/start")
@@ -299,14 +333,14 @@ def create_app(
         return _started(rp, "revoke", rp.revoke_start(body.username, body.credential_id))
 
     @app.post("/auth/revoke/complete")
-    def revoke_complete(body: RevokeComplete) -> dict:
+    def revoke_complete(body: RevokeComplete, request: Request) -> dict:
         return _change(
-            rp.revoke_complete(
+            emit_change("revoke", request, rp.revoke_complete(
                 body.transaction_id,
                 body.target_credential_id,
                 _decode(body.signature),
                 _cosignatures(body.cosignatures),
-            )
+            ))
         )
 
     @app.post("/auth/veto/start")
@@ -314,9 +348,15 @@ def create_app(
         return _started(rp, "veto", rp.veto_start(body.username, body.credential_id))
 
     @app.post("/auth/veto/complete")
-    def veto_complete(body: VetoComplete) -> dict:
+    def veto_complete(body: VetoComplete, request: Request) -> dict:
         change_id = rp.veto_complete(body.transaction_id, body.change_id, _decode(body.signature))
+        emit("veto", peer(request), change_id=change_id, status="vetoed")
         return {"change_id": change_id, "status": "vetoed"}
+
+    def emit_change(event: str, request: Request, result: ChangeResult) -> ChangeResult:
+        emit(event, peer(request), credential_id=result.credential_id, status=result.status,
+             **({"change_id": result.change_id} if result.change_id else {}))
+        return result
 
     # There is no unauthenticated credential-status route: an account's
     # credentials are listed to its sessions (/auth/credentials), and the

@@ -53,10 +53,17 @@ class RateLimiter:
 class RequestGuard:
     """ASGI middleware applying the rate limit and the body-size cap."""
 
-    def __init__(self, app: ASGIApp, limiter: RateLimiter | None, max_body: int) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        limiter: RateLimiter | None,
+        max_body: int,
+        audit: Callable[[str, str, str], None] | None = None,
+    ) -> None:
         self.app = app
         self.limiter = limiter
         self.max_body = max_body
+        self.audit = audit  # (event, client ip, route) for every refusal here
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if (
@@ -66,6 +73,9 @@ class RequestGuard:
         ):
             refusal = self._check(scope)
             if refusal is not None:
+                if self.audit is not None:
+                    client = scope.get("client")
+                    self.audit(refusal.audit_event, client[0] if client else "unknown", scope["path"])
                 await refusal(scope, receive, send)
                 return
         await self.app(scope, receive, send)
@@ -75,15 +85,19 @@ class RequestGuard:
             client = scope.get("client")
             retry = self.limiter.hit(client[0] if client else "unknown")
             if retry is not None:
-                return JSONResponse(
-                    {"error": "rate_limited"},
-                    status_code=429,
-                    headers={"Retry-After": str(max(1, math.ceil(retry)))},
+                return _refusal(
+                    "rate_limited", 429, {"Retry-After": str(max(1, math.ceil(retry)))}
                 )
         length = dict(scope["headers"]).get(b"content-length")
         # The server enforces the declared length, so checking it bounds the body.
         if length is None or not length.isdigit():
-            return JSONResponse({"error": "length_required"}, status_code=411)
+            return _refusal("length_required", 411)
         if int(length) > self.max_body:
-            return JSONResponse({"error": "request_too_large"}, status_code=413)
+            return _refusal("request_too_large", 413)
         return None
+
+
+def _refusal(code: str, status: int, headers: dict | None = None) -> JSONResponse:
+    response = JSONResponse({"error": code}, status_code=status, headers=headers)
+    response.audit_event = code  # the audit event name is the error code
+    return response
