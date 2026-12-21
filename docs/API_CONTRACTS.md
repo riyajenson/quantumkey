@@ -103,3 +103,7 @@ The started object is `{protocol_version, operation, rp_id, transaction_id, chal
 ## 6. Open items
 
 Rate limits shared across server processes; account recovery once every device and every recovery credential is lost; user-enumeration resistance at `/auth/login/start` (R-15); a protocol-level user-presence/verification flag (FR-14, R-17).
+
+## 7. Operational audit events (ADR 0014)
+
+The relying party writes one JSON object per security-relevant request to the Python logger `quantumkey.audit` (INFO): `register`, `login`, `logout`, `migrate`, `enroll`, `revoke`, `veto`, `refused` (with `route`, `status`, `code`), and the guard's `rate_limited`, `request_too_large` and `length_required`. Each carries `time` and `client` (socket peer IP) and never a token, invite, signature, key or challenge. To see them, configure a handler, for example `python -c "import logging; logging.basicConfig(level=logging.INFO)"` style setup in the process that runs `create_app`, or a uvicorn `--log-config` that attaches a handler to `quantumkey.audit`.
