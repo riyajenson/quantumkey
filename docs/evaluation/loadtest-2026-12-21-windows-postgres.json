@@ -1,0 +1,21 @@
+{
+  "scenario": "login (start + complete) over loopback HTTP, one uvicorn worker, rate limit off",
+  "database": "postgresql+psycopg",
+  "algorithm": "ML-DSA-65",
+  "users": 20,
+  "workers": 8,
+  "duration_s": 30.0,
+  "logins": 973,
+  "throughput_logins_per_s": 32.43,
+  "latency_ms": {
+    "p50": 229.98,
+    "p95": 329.88,
+    "p99": 439.42,
+    "mean": 246.04
+  },
+  "error_rate": 0.0,
+  "errors": {},
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.12.10",
+  "liboqs": "0.16.0"
+}

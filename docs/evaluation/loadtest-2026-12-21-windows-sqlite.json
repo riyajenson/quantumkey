@@ -1,0 +1,21 @@
+{
+  "scenario": "login (start + complete) over loopback HTTP, one uvicorn worker, rate limit off",
+  "database": "sqlite",
+  "algorithm": "ML-DSA-65",
+  "users": 20,
+  "workers": 8,
+  "duration_s": 30.0,
+  "logins": 477,
+  "throughput_logins_per_s": 15.9,
+  "latency_ms": {
+    "p50": 287.95,
+    "p95": 1811.86,
+    "p99": 3010.71,
+    "mean": 505.21
+  },
+  "error_rate": 0.0,
+  "errors": {},
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.12.10",
+  "liboqs": "0.16.0"
+}
