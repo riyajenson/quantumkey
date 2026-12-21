@@ -32,7 +32,7 @@ The private key must never be sent to or stored by the server.
 
 QuantumKey is designed to use **ML-DSA**, the post-quantum digital-signature standard defined by NIST in FIPS 204. ML-DSA is intended to resist attacks from both classical and future quantum computers.
 
-The project will use the Open Quantum Safe `liboqs` implementation through `liboqs-python`. QuantumKey will not implement ML-DSA itself.
+The project uses the Open Quantum Safe `liboqs` implementation (0.16.0) through `liboqs-python` (0.16.0.1). QuantumKey does not implement ML-DSA itself.
 
 ## Main parts
 
@@ -41,7 +41,7 @@ The project will use the Open Quantum Safe `liboqs` implementation through `libo
 3. **Signing backend** - separates the authentication workflow from the place where signing happens.
 4. **Future hardware token** - may later perform signing through USB Serial or USB HID without requiring the server protocol to be redesigned.
 
-The first authenticator will be command-line based. A PySide6 desktop interface will be added only after the authentication and vault layers are stable.
+The authenticator is command-line based. A PySide6 desktop interface (Phase 7) uses the same application services.
 
 ## First important milestone
 
@@ -57,7 +57,7 @@ server-side verification
 successful authentication
 ```
 
-## Planned capabilities
+## Capabilities
 
 - ML-DSA key generation, signing, and verification
 - Registration and challenge-response login
@@ -80,7 +80,7 @@ successful authentication
 
 ## Project status
 
-QuantumKey has a working research prototype on the `phase-3` branch. It meets the Phase 3 and 4 gates of [the plan](PHASES.md), most of Phase 5, and the Phase 8 gate in simulation (status per phase: [docs/MILESTONE_ACCEPTANCE.md](docs/MILESTONE_ACCEPTANCE.md)). It consists of a FastAPI relying party with atomic single-use challenges, a PIN-protected multi-credential vault, a software signer, a virtual token process, and a CLI. Registration, login and software-to-token credential migration work for ML-DSA-44/65/87, and replay, expiry, tampering, mismatch and concurrency cases are rejected in automated tests.
+QuantumKey has a working research prototype on the `account-log` branch (`main` lags it until the next merge). It meets the Phase 3 and 4 gates of [the plan](PHASES.md), most of Phase 5, and the Phase 8 gate in simulation (status per phase: [docs/MILESTONE_ACCEPTANCE.md](docs/MILESTONE_ACCEPTANCE.md)). It consists of a FastAPI relying party with atomic single-use challenges, a PIN-protected multi-credential vault, a software signer, a virtual token process, and a CLI. Registration, login and software-to-token credential migration work for ML-DSA-44/65/87, and replay, expiry, tampering, mismatch and concurrency cases are rejected in automated tests.
 
 Candidate research contributions (structured-request signing, credential-bound signing policy, key-export-free migration) and their limits and prior art are in [docs/RESEARCH_NOTES.md](docs/RESEARCH_NOTES.md); the design is in [docs/superpowers/specs](docs/superpowers/specs/2026-11-06-policy-bound-migratable-credentials-design.md).
 
@@ -92,6 +92,7 @@ python -m pytest -q
 python -m uvicorn quantumkey.server.app:create_app --factory --port 8000
 python -m quantumkey.server.admin invite alice    # prints a one-time invite, valid 24 h
 python -m quantumkey.server.admin purge           # optional: the server also purges expired rows itself
+python -m quantumkey.server.admin status <credential-id>   # operator view of one credential
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 register alice --invite <invite>
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 login alice
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 change-pin           # new PIN from QK_NEW_PIN or a prompt
@@ -138,7 +139,7 @@ Read more:
 - [System architecture](ARCHITECTURE.md)
 - [Development phases](PHASES.md)
 - [Phase 2 validation results and setup](phase2/README.md)
-- [Formal model and proofs](docs/formal/README.md)
+- [Formal model (verification pending)](docs/formal/README.md)
 
 ## Important limitation
 
