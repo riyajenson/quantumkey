@@ -1,13 +1,13 @@
 # QuantumKey Risk Register
 
-**Status:** 2026-11-06. Likelihood and impact are L/M/H judgements for a research prototype, not measurements. Review this file at every phase gate.
+**Status:** 2026-12-21. Likelihood and impact are L/M/H judgements for a research prototype, not measurements. Review this file at every phase gate.
 
 | ID | Risk | L | I | Mitigation | Status |
 |---|---|---|---|---|---|
 | R-01 | Software signer gives no protection against a compromised host | H | H | Virtual token enforces policy in a separate process; real hardware token (Phase 8) | Open, documented |
 | R-02 | First registration is unauthenticated, so anyone can claim an unused username | H | H | Single-use, 24 h invite bound to the username, issued by the operator; only its hash is stored (`tests/server/test_enrollment.py`). Residual: the invite is a bearer token, so it must reach the user over a trusted channel | Mitigated |
 | R-03 | Windows MSVC Debug build triggers a liboqs timing-safety warning | M | M | Linux GCC Release build in CI shows no warning (2026-11-10); report numbers from that build. The warning's absence is not a constant-time verification, and local development still uses the Debug build | Mitigated |
-| R-04 | No formal analysis of the signed-message and migration protocol | M | H | Tamarin model of the signed operations (`docs/formal/`); claims limited to its lemmas, plus tests for timing and counting | Mitigated |
+| R-04 | No formal analysis of the signed-message and migration protocol | M | H | Tamarin model of the signed operations (`docs/formal/`); claims limited to its lemmas, plus tests for timing and counting | Open: verification pending until the prover output is committed |
 | R-05 | Novelty claims are unproven; prior-art search was brief | M | H | Structured literature pass before any "novel" claim in the report | Open |
 | R-06 | liboqs or liboqs-python API/version drift breaks the build | M | M | Versions pinned in `phase2/requirements.lock.txt`, `Dockerfile` and CI | Mitigated |
 | R-07 | Challenge replay or race lets one challenge succeed twice | L | H | Atomic conditional UPDATE; 8-thread test on SQLite and PostgreSQL | Mitigated |
@@ -18,3 +18,7 @@
 | R-12 | Team capacity: one person does all workstreams | H | M | Keep scope to the prototype; phases gated by tests and docs, not headcount | Accepted |
 | R-13 | PostgreSQL and TLS behaviour in a real deployment untested | M | M | PostgreSQL covered in tests; TLS excluded from scope and documented | Partly mitigated |
 | R-14 | Lost PIN or vault means lost credential with no recovery | M | M | Re-enroll through the relying party; recovery flow not designed | Open |
+| R-15 | Usernames can be enumerated: `/auth/login/start` answers 404 for an unknown user and a challenge for a known one (T-16) | M | L | Not fixed. Hiding it needs decoy challenges with stable fake credential ids, derived from a server-side secret, and equal timing. That is a protocol and configuration change, not a small fix. Residual: an attacker learns which usernames exist, not how to log in | Accepted for the prototype |
+| R-16 | The log head a device pins after an audit (`vault_meta`) is not integrity-protected, so someone who can write the vault file can reset it | L | L | Not fixed. An attacker who can write the vault file can already roll back the whole file (vault spec, section 2), so authenticating this one value would not stop a rollback. A rollback-resistant pin needs a monotonic counter outside the file, for example on a hardware token | Accepted |
+| R-17 | No protocol-level user presence or user verification (FR-14): the PIN unlocks the vault but is not attested in the signed message | M | M | Not fixed. A UP/UV flag would add a field to the canonical message (a protocol change under ADR 0004) and means nothing unless a separate signer enforces it, which needs the hardware token's button (Phase 8) | Open |
+| R-18 | The credential-status route `GET /credentials/{id}` answered anyone, without a session, with a credential's status, successor and device id | M | L | Removed (2026-12-21). Sessions list their own account's credentials (`/auth/credentials`); the operator uses `admin status` (`tests/server/test_account_sessions.py`) | Mitigated |
