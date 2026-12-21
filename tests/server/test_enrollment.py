@@ -181,3 +181,10 @@ def test_admin_command_refuses_an_existing_user(tmp_path, capsys):
     complete(client, start(client, "alice", rp(client).issue_invite("alice")).json(), new_cred())
     assert admin.main(["--database-url", url, "invite", "alice"]) == 1
     assert "user_exists" in capsys.readouterr().err
+
+
+def test_issued_invites_never_start_with_a_dash(client):
+    # A leading "-" makes `cli register --invite <token>` read the token as an option.
+    for i in range(200):
+        invite = rp(client).issue_invite(f"user{i}")
+        assert invite.startswith("qki-") and len(invite) <= 64

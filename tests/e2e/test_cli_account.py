@@ -284,3 +284,29 @@ def test_account_changes_audit_first_and_pin_the_head(app, tmp_path, monkeypatch
     rewrite_history(app, "alice", 0)
     code, _, err = run(monkeypatch, capsys, ["--vault", laptop, "revoke", "alice", out.split()[1], "--with", laptop_id])
     assert code == 1 and "AUDIT FAILED" in err  # no change is attempted on a rewritten history
+
+
+def _seed_invite(app, username, token):
+    """Store an invite with a chosen token, as an older server might have issued it."""
+    import hashlib
+
+    from sqlalchemy.orm import Session
+
+    from quantumkey.server.models import EnrollmentInvite
+
+    rp = app.state.rp
+    with Session(rp.engine) as session, session.begin():
+        session.add(EnrollmentInvite(
+            invite_id="seeded", username=username,
+            token_hash=hashlib.sha256(token.encode()).digest(),
+            expires_at=rp.clock() + HOUR, created_at=rp.clock(),
+        ))
+
+
+def test_a_dash_leading_invite_registers_with_the_equals_form(app, tmp_path, monkeypatch, capsys):
+    laptop = str(tmp_path / "laptop.sqlite3")
+    token = "-dash-leading-invite-token"
+    _seed_invite(app, "alice", token)
+    code, out, err = run(monkeypatch, capsys, ["--vault", laptop, "register", "alice", f"--invite={token}"])
+    assert code == 0, err
+    assert out.startswith("registered qk-")
