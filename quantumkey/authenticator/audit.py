@@ -250,12 +250,16 @@ def verify_log(
     rp_id: str,
     server_credentials: list[dict] | None = None,
     pinned: tuple[int, str] | None = None,
+    anchor: tuple[str, bytes] | None = None,
 ) -> AuditResult:
     """Verify `entries` (each `{"entry": json text, "hash": hex}`) for `rp_id`.
 
     `server_credentials` (the server's current listing) must match the replayed
     statuses. `pinned` is a `(seq, hash)` this device verified before; the log
-    must still contain exactly that entry.
+    must still contain exactly that entry. `anchor` is `(credential_id,
+    public_key)` of the credential this device holds: it must be active in the
+    replayed log with exactly that key. Without it, a server could present a
+    history it built from the first entry with keys of its own.
     """
     if not entries:
         raise AuditError("empty log")
@@ -283,6 +287,10 @@ def verify_log(
             raise AuditError("history was rolled back past the pinned entry")
         if entries[seq]["hash"] != digest:
             raise AuditError("history was rewritten since the pinned entry")
+    if anchor is not None:
+        own = replay.credentials.get(anchor[0])
+        if own is None or own.public_key != anchor[1] or own.status != "active":
+            raise AuditError("the log does not contain this device's credential as active")
     statuses = {cid: c.status for cid, c in replay.credentials.items()}
     if server_credentials is not None:
         listed = {c["credential_id"]: c["status"] for c in server_credentials}

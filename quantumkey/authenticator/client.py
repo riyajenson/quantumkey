@@ -49,6 +49,7 @@ class AuthClient:
         # The server's answer to the last enroll or revoke: whether it applied
         # now or is pending (with change_id and effective_at).
         self.last_change: dict | None = None
+        self.last_login_credential: str | None = None
 
     def _post(self, path: str, body: dict, token: str | None = None) -> dict:
         if token is None:
@@ -119,6 +120,8 @@ class AuthClient:
         )
         credential_id = started["credential_id"]
         signature = signer.sign(credential_id, self._request(Operation.LOGIN, started))
+        # The credential this device signed with: an audit anchors the log on it.
+        self.last_login_credential = credential_id
         result = self._post(
             "/auth/login/complete",
             {

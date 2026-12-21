@@ -310,3 +310,18 @@ def test_a_dash_leading_invite_registers_with_the_equals_form(app, tmp_path, mon
     code, out, err = run(monkeypatch, capsys, ["--vault", laptop, "register", "alice", f"--invite={token}"])
     assert code == 0, err
     assert out.startswith("registered qk-")
+
+
+def test_audit_refuses_a_log_the_server_fabricated(app, tmp_path, monkeypatch, capsys, clock):
+    from quantumkey.authenticator.client import AuthClient
+    from tests.authenticator.test_audit import fabricated_account
+
+    laptop = str(tmp_path / "laptop.sqlite3")
+    token = app.state.rp.issue_invite("alice")
+    assert run(monkeypatch, capsys, ["--vault", laptop, "register", "alice", "--invite", token])[0] == 0
+    fake_log, fake_listing = fabricated_account(tmp_path, clock)
+    monkeypatch.setattr(AuthClient, "account_log", lambda self, token: fake_log)
+    monkeypatch.setattr(AuthClient, "credentials", lambda self, token: fake_listing)
+    code, _, err = run(monkeypatch, capsys, ["--vault", laptop, "audit", "alice"])
+    assert code == 1
+    assert "this device's credential" in err

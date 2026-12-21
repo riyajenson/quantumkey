@@ -99,6 +99,7 @@ def _verify(
     key = f"log-head:{args.rp_id}:{args.username}"
     pinned = signer.vault.get_meta(key)
     token = client.login(args.username, signer, credential_id)
+    own = signer.public_credential(client.last_login_credential)
     try:
         log = client.account_log(token)
         listing = client.credentials(token)
@@ -108,6 +109,7 @@ def _verify(
     result = verify_log(
         log["entries"], args.rp_id, server_credentials=listing,
         pinned=(int(seq), digest) if pinned else None,
+        anchor=(own.credential_id, own.public_key),
     )
     signer.vault.set_meta(key, f"{result.head_seq}:{result.head_hash}")
     return result

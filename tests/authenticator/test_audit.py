@@ -183,3 +183,34 @@ def test_a_fork_that_hides_an_entry_is_provable_without_a_pinned_head(client, cl
         verify_log(rechain(fork), RP_ID)
     # The honest log verifies.
     assert verify_log(client.get("/auth/log", headers=headers).json()["entries"], RP_ID).head_seq == 2
+
+
+def fabricated_account(tmp_path, clock):
+    """What a dishonest server can build without any device: a fresh, fully
+    valid history for "alice" whose only credential is a key it made itself."""
+    (tmp_path / "fake").mkdir(exist_ok=True)
+    other = TestClient(create_app(database_url(tmp_path / "fake"), rp_id=RP_ID, clock=clock))
+    fake = register(other, "alice")
+    headers = session_for(other, "alice", fake)
+    log = other.get("/auth/log", headers=headers).json()
+    listing = other.get("/auth/credentials", headers=headers).json()["credentials"]
+    return log, listing
+
+
+def test_a_log_fabricated_from_the_first_entry_is_rejected(client, clock, tmp_path):
+    daily = register(client, "alice")
+    log, listing = fabricated_account(tmp_path, clock)
+    with pytest.raises(AuditError, match="this device's credential"):
+        verify_log(
+            log["entries"], RP_ID, server_credentials=listing,
+            anchor=(daily.credential_id, daily.public_key),
+        )
+
+
+def test_the_anchor_must_carry_the_devices_own_key(client, clock):
+    daily = register(client, "alice")
+    headers = session_for(client, "alice", daily)
+    log = client.get("/auth/log", headers=headers).json()
+    verify_log(log["entries"], RP_ID, anchor=(daily.credential_id, daily.public_key))
+    with pytest.raises(AuditError, match="this device's credential"):
+        verify_log(log["entries"], RP_ID, anchor=(daily.credential_id, new_cred().public_key))
