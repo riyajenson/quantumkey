@@ -26,7 +26,7 @@ class Credential(Base):
     public_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     policy: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     policy_hash: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
-    status: Mapped[str] = mapped_column(String(16), nullable=False)  # active | revoked
+    status: Mapped[str] = mapped_column(String(16), nullable=False)  # active | pending | revoked | cancelled
     replaced_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Self-reported by the client at registration or migration; not attested.
     device_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -37,7 +37,7 @@ class Challenge(Base):
     __tablename__ = "challenges"
 
     transaction_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    purpose: Mapped[str] = mapped_column(String(16), nullable=False)  # register | login | migrate
+    purpose: Mapped[str] = mapped_column(String(16), nullable=False)  # register | login | migrate | enroll | revoke | veto
     username: Mapped[str] = mapped_column(String(64), nullable=False)
     credential_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     algorithm: Mapped[str] = mapped_column(String(32), nullable=False)
