@@ -1,6 +1,6 @@
 # QuantumKey Research Notes
 
-**Status:** Prototype results as of 2026-12-21. Claims below are *candidate*, not established novelty (see "Prior art"). Formal-model results are pending verification until the prover output is committed (`docs/formal/`).
+**Status:** Prototype results as of 2026-12-21. Claims below are *candidate*, not established novelty (see "Prior art"). Formal-model results are backed by committed prover output (`docs/formal/tamarin-prove-2026-12-21.txt`).
 
 ## What the prototype demonstrates
 
@@ -28,7 +28,7 @@ Adding and revoking credentials are signed operations of an existing credential 
 
 **Quorum and delayed recovery (ADR 0010).** Two policy fields close the gaps this contribution first left open. `quorum` makes enroll and revoke need several distinct devices: independent ML-DSA signatures over the same canonical message, counted by the server, which gives k-of-n account authorization without threshold ML-DSA (a research problem in its own right). `delay_seconds` turns a recovery credential's changes into pending changes that any remaining device can `veto` within the delay (72 hours by default), so a stolen backup no longer means a lost account. Both fields are omitted from the canonical policy when unset, so every earlier credential keeps its policy hash.
 
-**Formal analysis (verification pending).** A Tamarin model (`docs/formal/`) is stated to prove, under an ideal-signature assumption and a Dolev-Yao adversary who may compromise devices: login agreement and single use; enrollment authorization and proof of possession; that a quorum-2 revocation needs two distinct devices' signatures over the same target; veto authorization; and that a recovery credential never logs in. A mutant negative control is meant to show the proofs are not vacuous: dropping any one server check should let Tamarin find an attack. Neither result is evidence until its output is committed.
+**Formal analysis.** A Tamarin model (`docs/formal/`) proves (Tamarin 1.12.0, 2026-12-21, output committed), under an ideal-signature assumption and a Dolev-Yao adversary who may compromise devices: login agreement and single use; enrollment authorization and proof of possession; that a quorum-2 revocation needs two distinct devices' signatures over the same target; veto authorization; and that a recovery credential never logs in. A mutant negative control shows the proofs are not vacuous: dropping any one of three server checks lets Tamarin find an attack (`docs/formal/mutants-2026-12-21.txt`).
 
 **Boundary of the claim.** Quorum constrains only devices whose policy sets it: a quorum-1 device can still act alone. Delays and quorum are enforced by the relying party, not the signers. The proofs cover signature binding, not timing, counting or the byte encoding, which the tests cover.
 
@@ -95,7 +95,7 @@ ML-DSA in FIDO2/WebAuthn is therefore **not** a novelty claim. The three contrib
 - No TLS and no account recovery once every enrolled device is lost. Server rate limits are per process. First registration needs an operator-issued invite, which is a bearer token.
 - Server-side policy checks cover relying party, operations and expiry only.
 - Developed on Windows x64 with a Debug-configured liboqs 0.16.0 build that prints a constant-time warning. CI runs the suite on Linux with a Release build and PostgreSQL 17, and that log contains no such warning; absence of the warning is not a constant-time verification. macOS is untested; benchmarks are small (20 iterations on a shared CI VM) and not release numbers.
-- The protocol is a custom, WebAuthn-inspired design, not WebAuthn/CTAP compatible. Its signature binding is modelled in Tamarin (`docs/formal/`, verification pending); the byte encoding, timing and counting are tested, not proved, and there has been no independent review.
+- The protocol is a custom, WebAuthn-inspired design, not WebAuthn/CTAP compatible. Its signature binding is proved in Tamarin (`docs/formal/`); the byte encoding, timing and counting are tested, not proved, and there has been no independent review.
 
 ## Ideas to explore next (your choice)
 

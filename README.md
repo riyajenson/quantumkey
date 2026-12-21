@@ -139,7 +139,7 @@ Read more:
 - [System architecture](ARCHITECTURE.md)
 - [Development phases](PHASES.md)
 - [Phase 2 validation results and setup](phase2/README.md)
-- [Formal model (verification pending)](docs/formal/README.md)
+- [Formal model and proofs](docs/formal/README.md)
 
 ## Important limitation
 

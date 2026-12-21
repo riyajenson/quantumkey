@@ -12,11 +12,11 @@ python docs/formal/check_mutants.py                      # negative control (bel
 
 Behind a TLS-inspecting proxy add `--secret id=extra_ca,src=<root-ca.pem>` to the build, as for the main image.
 
-## Results (claimed 2026-11-13; verification pending)
+## Results (2026-12-21, 20.7 s)
 
-**Verification pending.** The table below records what a run on 2026-11-13 reported, but no prover output was committed with it, so it is not yet evidence. A rerun whose full output is committed in this directory replaces this note.
+Tamarin 1.12.0 with Maude 3.5.1 (image built from this directory's `Dockerfile`, both downloads checked against their SHA-256). The full prover output is committed as [`tamarin-prove-2026-12-21.txt`](tamarin-prove-2026-12-21.txt): all wellformedness checks pass and every lemma below is verified. An earlier run on 2026-11-13 reported the same results but committed no output.
 
-| Lemma | Property | Claimed result |
+| Lemma | Property | Result |
 |---|---|---|
 | `login_executable`, `enroll_executable`, `revoke_executable`, `veto_executable` | Each honest flow can complete with nothing compromised (the model is not vacuous) | verified |
 | `login_agreement` | An accepted login was signed by that device, for this relying party, transaction and challenge, unless the device was compromised | verified |
@@ -33,7 +33,7 @@ Behind a TLS-inspecting proxy add `--secret id=extra_ca,src=<root-ca.pem>` to th
 
 `check_mutants.py` removes one server check at a time; Tamarin must then find an attack:
 
-| Mutant | Lemma | Claimed result |
+| Mutant | Lemma | Result (2026-12-21, [`mutants-2026-12-21.txt`](mutants-2026-12-21.txt)) |
 |---|---|---|
 | Revoke no longer requires two *distinct* signers | `revoke_needs_both_signers` | falsified (12 steps) |
 | Login no longer checks the operation it was signed for | `login_agreement` | falsified (10 steps) |
@@ -47,3 +47,4 @@ Behind a TLS-inspecting proxy add `--secret id=extra_ca,src=<root-ca.pem>` to th
 - Time and counting are not modelled: delays, the quorum cap at the number of active credentials, and the last-credential rule are covered by the database tests (`tests/server/test_delayed_changes.py`, `test_quorum.py`, `test_account_changes.py`).
 - Only quorum 2 is modelled for revocation; enroll is modelled with one signer. Registration itself (invite-gated) is assumed honest.
 - The account-log head that account changes also sign (ADR 0012) is not modelled; its fork-detection property is covered by `tests/authenticator/test_audit.py`.
+- The model's message tuple starts with one constant tag (`'QK1'`) and the operation name; the per-operation `QuantumKey/v1` and `QuantumKey/v2` tags of ADR 0013 are not modelled separately. Separation by operation is what the lemmas use, and the tuple keeps it.
