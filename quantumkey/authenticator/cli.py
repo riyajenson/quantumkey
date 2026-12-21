@@ -153,7 +153,10 @@ def main(argv: list[str] | None = None) -> int:
 
     register = commands.add_parser("register")
     register.add_argument("username")
-    register.add_argument("--invite", required=True, help="one-time invite from the server operator")
+    register.add_argument(
+        "--invite", required=True,
+        help="one-time invite from the server operator (use --invite=<token> if it starts with '-')",
+    )
     register.add_argument("--algorithm", choices=crypto.ALGORITHMS, default=crypto.DEFAULT_ALGORITHM)
     register.add_argument(
         "--quorum", type=int, default=1,

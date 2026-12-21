@@ -43,6 +43,7 @@ from quantumkey.server.models import (
 PROTOCOL_VERSION = 1
 MAX_ID_LENGTH = 64
 INVITE_TTL = 24 * 60 * 60  # seconds
+INVITE_PREFIX = "qki-"
 PURGE_INTERVAL = 60.0  # seconds between automatic purges
 SESSION_TTL = 60 * 60  # seconds
 
@@ -225,7 +226,9 @@ class RelyingParty:
         """Create a single-use invite for `username` and return its token.
         The token is not stored and cannot be shown again."""
         self._check_ids(username)
-        token = secrets.token_urlsafe(32)
+        # The fixed prefix keeps a token from starting with "-", which a command
+        # line would read as an option. 32 random bytes follow it.
+        token = INVITE_PREFIX + secrets.token_urlsafe(32)
         now = self.clock()
         with Session(self.engine) as session, session.begin():
             if session.get(User, username) is not None:
