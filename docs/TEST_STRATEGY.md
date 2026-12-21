@@ -1,6 +1,6 @@
 # QuantumKey Test Strategy
 
-**Status:** 2026-11-06.
+**Status:** 2026-12-21. 395+ tests on `account-log` (`python -m pytest -q`; the exact count of each run is in the commit history and the final report).
 
 ## Levels
 
@@ -30,6 +30,6 @@
 
 ## Not yet covered
 
-Coverage-guided fuzzing (seeded random and mutation fuzzing is in `tests/protocol/test_fuzz.py`); load tests; cross-checking ML-DSA key generation and signing against a second implementation (verification is checked against NIST's ACVP vectors, E-03); formal protocol analysis.
+Coverage-guided fuzzing (seeded random and mutation fuzzing is in `tests/protocol/test_fuzz.py`); load tests; cross-checking ML-DSA key generation and signing against a second implementation (verification is checked against NIST's ACVP vectors, E-03). A Tamarin model exists (`docs/formal/`) but its results are pending verification until the prover output is committed.
 
-**PostgreSQL runs (2026-11-12).** `tests/conftest.py` closes every relying-party database engine after each test, so the server suite no longer exhausts PostgreSQL's connections (it did once it passed about 75 tests), and the Phase 2 end-to-end test empties the database before each of its runs. The whole suite (303 tests) passes against PostgreSQL 17 three times in a row on one database, leaving no connections open. CI still runs only `tests/server` against PostgreSQL.
+**PostgreSQL runs (2026-11-12).** `tests/conftest.py` closes every relying-party database engine after each test, so the server suite no longer exhausts PostgreSQL's connections (it did once it passed about 75 tests), and the Phase 2 end-to-end test empties the database before each of its runs. At that time (on `main`) the whole suite (303 tests) passed against PostgreSQL 17 three times in a row on one database, leaving no connections open. That run predates the account-log work (Alembic 0007 and 0008). CI still runs only `tests/server` against PostgreSQL.

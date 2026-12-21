@@ -1,6 +1,6 @@
 # QuantumKey Milestone Acceptance
 
-**Status:** 2026-11-06. Phase numbering follows [`PHASES.md`](../PHASES.md) (8 phases). This file replaces the earlier `PHASE1_STATUS.md` tracker.
+**Status:** 2026-12-21, branch `account-log`. Phase numbering follows [`PHASES.md`](../PHASES.md) (8 phases). This file replaces the earlier `PHASE1_STATUS.md` tracker.
 
 ## Phase 1: Research, requirements, threat model. **Met with gaps**
 
@@ -41,7 +41,7 @@ Gate: no plaintext PIN or private key on disk, wrong PINs fail safely, modified 
 
 ## Phase 6: Hardening, observability, reproducibility. **Started**
 
-Done: benchmark harness, Windows Debug and Linux Release results, and a CI workflow that runs the tests on SQLite and PostgreSQL and the benchmark on every PR. The Docker image builds and passes the suite locally (BLOCKERS B-04). Rate limiting, a request-size cap and purging of expired rows are in (R-10). Audit events are a hash-chained account log that devices verify (ADR 0011). Still open: load tests, a clean-machine reproduction.
+Done: benchmark harness, Windows Debug and Linux Release results, and a CI workflow that runs the tests on SQLite and PostgreSQL and the benchmark on every PR and on pushes to `main` and `account-log`. The Docker image builds and passes the suite locally (BLOCKERS B-04). Rate limiting, a request-size cap and purging of expired rows are in (R-10). Account *changes* are recorded in a hash-chained account log that devices verify (ADR 0011). That log is not operational audit logging: logins, failures and rate-limit hits are not recorded. Still open: operational audit events, load tests, a clean-machine reproduction, E-11 on PostgreSQL, lockfile-based installs.
 
 ## Phase 7: Desktop GUI. **Not started** (deliberately deferred)
 
@@ -51,4 +51,4 @@ Gate: software and hardware backends pass the same signing-contract tests, and t
 
 ## Merge checklist (per `PHASES.md`)
 
-Before merging into `main`: review the docs against the code, confirm no secrets are committed (`git log -p` contains no key bytes; `.gitignore` covers `*.sqlite3`), run `python -m pytest -q`, and get team approval.
+Before merging into `main`: review the docs against the code (last reconciled 2026-12-21 on `account-log`), confirm no secrets are committed (`git log -p` contains no key bytes; `.gitignore` covers `*.sqlite3`), run `python -m pytest -q`, and get team approval.
