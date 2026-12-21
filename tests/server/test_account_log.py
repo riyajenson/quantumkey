@@ -1,5 +1,7 @@
 """Plan L1/L2: the hash-chained account log."""
 
+from tests.helpers import credential_status
+
 import hashlib
 import threading
 
@@ -137,7 +139,7 @@ def test_revocation_veto_and_pending_changes_are_logged(client, clock):
     thief, response = enroll(client, "alice", backup)
     veto(client, "alice", daily, response.json()["change_id"])
     clock.now += DAY
-    client.get(f"/credentials/{phone.credential_id}")  # applies the due revocation
+    credential_status(client, phone.credential_id)  # applies the due revocation
     kinds = [(e["kind"], e.get("status"), e.get("change_id")) for e in log(client)]
     assert kinds[:3] == [("register", None, None), ("enroll", "active", None), ("enroll", "active", None)]
     assert kinds[3] == ("revoke", "pending", pending_change)
@@ -157,7 +159,7 @@ def test_immediate_revocation_and_failed_changes_are_logged(client, clock):
     change = revoke(client, "alice", backup, daily.credential_id).json()["change_id"]
     revoke(client, "alice", daily, backup.credential_id)  # the backup is gone first
     clock.now += DAY
-    client.get(f"/credentials/{daily.credential_id}")
+    credential_status(client, daily.credential_id)
     kinds = [(e["kind"], e.get("status"), e.get("target_id"), e.get("change_id")) for e in log(client)]
     assert kinds[3] == ("revoke", "revoked", backup.credential_id, None)
     assert kinds[4] == ("fail", None, None, change)

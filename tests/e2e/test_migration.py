@@ -1,5 +1,7 @@
 """Phase 7: software -> virtual-token migration without exporting a private key."""
 
+from tests.helpers import credential_status
+
 import io
 
 import pytest
@@ -45,13 +47,13 @@ def test_migration_software_to_token(http, software, token, algorithm):
     old_id = client.register("alice", software, invite=invite(http, "alice"))
     new_id = client.migrate("alice", old_id, software, token, algorithm=algorithm)
 
-    assert http.get(f"/credentials/{old_id}").json() == {
+    assert credential_status(http, old_id) == {
         "credential_id": old_id,
         "status": "revoked",
         "replaced_by": new_id,
         "device_id": software.device_id,
     }
-    assert http.get(f"/credentials/{new_id}").json()["status"] == "active"
+    assert credential_status(http, new_id)["status"] == "active"
     # The server completes login without knowing which backend signed.
     assert client.login("alice", token)
     # The old software credential is no longer accepted.
@@ -67,7 +69,7 @@ def test_migration_denied_when_policy_forbids_it(http, software, token):
     )
     with pytest.raises(SigningRefused, match="not allowed"):
         client.migrate("alice", old_id, software, token)
-    assert http.get(f"/credentials/{old_id}").json()["status"] == "active"
+    assert credential_status(http, old_id)["status"] == "active"
     assert client.login("alice", software, old_id)
 
 

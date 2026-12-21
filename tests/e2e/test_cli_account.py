@@ -1,5 +1,7 @@
 """ADR 0009 through the CLI: enroll a second vault, then revoke the first."""
 
+from tests.helpers import credential_status
+
 import time
 
 import pytest
@@ -60,7 +62,7 @@ def test_enroll_a_second_vault_then_revoke_the_first(app, tmp_path, monkeypatch,
     )
     assert code == 0, err
     assert f"revoked {laptop_id}" in out
-    assert TestClient(app).get(f"/credentials/{laptop_id}").json()["status"] == "revoked"
+    assert credential_status(TestClient(app), laptop_id)["status"] == "revoked"
 
     code, _, err = run(monkeypatch, capsys, ["--vault", laptop, "login", "alice"])
     assert code == 1

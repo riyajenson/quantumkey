@@ -2,6 +2,8 @@
 stable device id; the server records which device a credential was created on.
 The id is self-reported by the client: it identifies, it does not attest."""
 
+from tests.helpers import credential_status
+
 import re
 
 import pytest
@@ -52,7 +54,7 @@ def test_each_virtual_token_has_its_own_stable_device_id():
 def test_server_records_the_device_a_credential_was_registered_on(http, tmp_path):
     signer = SoftwareSigner(tmp_path / "v.sqlite3", "1234", kdf=FAST)
     credential_id = AuthClient(http, RP_ID).register("alice", signer, invite=invite(http, "alice"))
-    status = http.get(f"/credentials/{credential_id}").json()
+    status = credential_status(http, credential_id)
     assert status["device_id"] == signer.device_id
 
 
@@ -62,15 +64,15 @@ def test_migration_records_the_new_device(http, tmp_path):
     old_id = client.register("alice", signer, invite=invite(http, "alice"))
     with VirtualToken() as token:
         new_id = client.migrate("alice", old_id, signer, token)
-        assert http.get(f"/credentials/{new_id}").json()["device_id"] == token.device_id
-    assert http.get(f"/credentials/{old_id}").json()["device_id"] == signer.device_id
+        assert credential_status(http, new_id)["device_id"] == token.device_id
+    assert credential_status(http, old_id)["device_id"] == signer.device_id
 
 
 def test_device_id_is_optional_for_older_clients(http):
     from tests.helpers import register
 
     cred = register(http, "alice")  # the test helper sends no device_id
-    assert http.get(f"/credentials/{cred.credential_id}").json()["device_id"] is None
+    assert credential_status(http, cred.credential_id)["device_id"] is None
 
 
 def test_overlong_device_id_is_rejected(http):

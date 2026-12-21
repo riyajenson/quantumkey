@@ -318,14 +318,7 @@ def create_app(
         change_id = rp.veto_complete(body.transaction_id, body.change_id, _decode(body.signature))
         return {"change_id": change_id, "status": "vetoed"}
 
-    @app.get("/credentials/{credential_id}")
-    def credential_status(credential_id: str) -> dict:
-        status, replaced_by, device_id = rp.credential_status(credential_id)
-        return {
-            "credential_id": credential_id,
-            "status": status,
-            "replaced_by": replaced_by,
-            "device_id": device_id,
-        }
-
+    # There is no unauthenticated credential-status route: an account's
+    # credentials are listed to its sessions (/auth/credentials), and the
+    # operator reads any credential with `admin status`.
     return app

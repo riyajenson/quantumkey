@@ -170,3 +170,14 @@ def migrate_body(started: dict, new: Cred, old_sig: bytes, new_sig: bytes) -> di
         "old_signature": crypto.b64e(old_sig),
         "new_signature": crypto.b64e(new_sig),
     }
+
+
+def credential_status(http, credential_id: str) -> dict:
+    """The relying party's record of one credential (operator view; there is
+    no unauthenticated HTTP route for it). Applies due pending changes first."""
+    rp = getattr(http, "app", http).state.rp
+    status, replaced_by, device_id = rp.credential_status(credential_id)
+    return {
+        "credential_id": credential_id, "status": status,
+        "replaced_by": replaced_by, "device_id": device_id,
+    }

@@ -1,6 +1,8 @@
 """Phase 4 milestone: keygen + challenge + signing + verification, end to end,
 with the negative cases the gate requires."""
 
+from tests.helpers import credential_status
+
 import sqlite3
 
 import pytest
@@ -151,6 +153,6 @@ def test_signature_for_one_operation_is_useless_for_another(http, signer):
         },
     )
     assert response.status_code == 401
-    assert http.get(f"/credentials/{old_id}").json()["status"] == "active"
+    assert credential_status(http, old_id)["status"] == "active"
     with pytest.raises(ServerRejected):
         AuthClient(http, RP_ID).login("alice", signer, "qk-attacker")

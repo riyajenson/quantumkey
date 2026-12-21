@@ -1,6 +1,8 @@
 """ADR 0009: an existing credential authorizes enrolling another credential
 (the account then has both) and revoking one of the account's credentials."""
 
+from tests.helpers import credential_status
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -58,7 +60,7 @@ def can_login(client, username, cred):
 
 
 def status(client, cred):
-    return client.get(f"/credentials/{cred.credential_id}").json()["status"]
+    return credential_status(client, cred.credential_id)["status"]
 
 
 # -- enroll ----------------------------------------------------------------------
@@ -116,7 +118,7 @@ def test_enroll_records_the_new_device(client):
     ).json()
     body = enroll_body(started, new, *migration_signatures(started, first, new, Operation.ENROLL), "qkd-" + "1" * 32)
     assert client.post("/auth/enroll/complete", json=body).status_code == 200
-    assert client.get(f"/credentials/{new.credential_id}").json()["device_id"] == "qkd-" + "1" * 32
+    assert credential_status(client, new.credential_id)["device_id"] == "qkd-" + "1" * 32
 
 
 def test_enroll_cannot_reuse_a_credential_id(client):
