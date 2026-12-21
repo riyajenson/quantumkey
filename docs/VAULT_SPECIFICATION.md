@@ -29,7 +29,7 @@ One SQLite table, `credentials`:
 | `format_version` | 3 | No |
 | `kdf_time_cost`, `kdf_memory_kib`, `kdf_parallelism` | Argon2id parameters this row was sealed with | No |
 
-A second table, `vault_meta`, holds `device_id`: a random `qkd-` + 32 hex characters created when the vault is first opened. It identifies the vault to relying parties; it is not secret and proves nothing.
+A second table, `vault_meta`, holds `device_id`: a random `qkd-` + 32 hex characters created when the vault is first opened. It identifies the vault to relying parties; it is not secret and proves nothing. It also holds, per relying party and account, the account-log head the device last verified (`log-head:<rp_id>:<username>` = `<seq>:<hash>`, ADR 0011). These values are not secret and not integrity-protected (R-16): whoever can write the file can reset them, as they can roll back the whole file.
 
 There is no PIN, derived key or plaintext private key on disk (`test_wrong_pin_cannot_sign_and_data_stays_private`). Every connection sets `PRAGMA secure_delete = ON`, so deleted and re-wrapped rows are overwritten in the file (`test_delete_needs_the_pin_and_removes_the_ciphertext_from_the_file`).
 
@@ -44,11 +44,11 @@ There is no PIN, derived key or plaintext private key on disk (`test_wrong_pin_c
 
 | Operation | Behaviour |
 |---|---|
-| Create | Signer generates the key pair; vault seals and inserts; duplicate id raises `VaultError` |
+| Create | Signer generates the key pair; vault seals and inserts; duplicate id raises `VaultError`. If the signer or the relying party then refuses the registration, enrollment or migration, the client deletes the new row, so no orphaned credential remains; on a transport error the outcome is unknown and the row is kept (`test_a_refused_registration_leaves_no_credential_in_the_vault`) |
 | Use | Decrypt, sign, drop the reference. With `SoftwareSigner(unlock_ttl=N)` the key stays in memory for N seconds after the unlock (not after the last use), skipping Argon2id for further signatures; `lock()` ends all sessions. Default 0: no session. Policy is checked on every signature |
 | List | Public metadata only; no PIN needed |
 | Change PIN | `Vault.change_pin` / `cli change-pin`: every credential must open with the old PIN, then all are re-sealed with new salts and nonces under the new PIN and the vault's current parameters in one transaction. This is also how parameters are upgraded. On any failure nothing changes |
-| Delete | `Vault.delete` / `cli delete`: the PIN must open the credential first; the row is then removed and overwritten in the file. Copies elsewhere (backups, SSD wear-levelling) are not. The credential stays active on the server, which has no revoke endpoint |
+| Delete | `Vault.delete` / `cli delete`: the PIN must open the credential first; the row is then removed and overwritten in the file. Copies elsewhere (backups, SSD wear-levelling) are not. The credential stays active on the server until it is revoked there (`cli revoke`, ADR 0009) |
 | Migrate | Old key authorizes a new credential in another signer (see API contract); the vault row stays until deleted |
 | Upgrade | Opening a v2 vault adds the three KDF columns with the v2 parameters and sets `format_version` to 3. Keys and associated data are untouched. Unknown versions are refused on unlock |
 
