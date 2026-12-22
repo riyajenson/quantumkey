@@ -43,7 +43,15 @@ Gate: no plaintext PIN or private key on disk, wrong PINs fail safely, modified 
 
 Done: benchmark harness, Windows Debug and Linux Release results, and a CI workflow that runs the tests on SQLite and PostgreSQL and the benchmark on every PR and on pushes to `main` and `account-log`. The Docker image builds and passes the suite locally (BLOCKERS B-04). Rate limiting, a request-size cap and purging of expired rows are in (R-10). Account *changes* are recorded in a hash-chained account log that devices verify (ADR 0011). That log is not operational audit logging: logins, failures and rate-limit hits are not recorded. Still open: operational audit events, load tests, a clean-machine reproduction, E-11 on PostgreSQL, lockfile-based installs.
 
-## Phase 7: Desktop GUI. **Not started** (deliberately deferred)
+## Phase 7: Desktop GUI. **Met for a first version** (2026-12-21)
+
+Gate: the GUI uses the same tested application services as the CLI and contains no duplicate vault or cryptographic implementation.
+
+- `quantumkey/gui/` (PySide6 6.12.1, `python -m quantumkey.gui`): unlock and lock, register, log in, list the account's devices, audit the account log. It calls `AuthClient`, `SoftwareSigner` and `quantumkey/authenticator/services.py`, which the CLI now also uses for audit-and-pin and the device listing.
+- No silent authorization: every signature goes through `ApprovingSigner`, which shows the operation, relying party and credential and signs only on approval; a declined registration leaves no credential (`tests/authenticator/test_services.py`).
+- No duplicate implementation: a test parses the GUI's source and fails if it imports liboqs, Argon2, `cryptography`, `sqlite3`, `hashlib`, `hmac` or `secrets` (`tests/gui/window_cases.py`). The PIN check at unlock is `Vault.check_pin`, so the GUI never receives a key.
+- Tested offscreen against a real uvicorn relying party, in its own process (`tests/gui/test_window.py`).
+- Not done: enroll, revoke, veto and change-PIN screens (the CLI has them); usability and accessibility testing with users (widgets have accessible names and keyboard mnemonics, but nobody has evaluated them); packaging; background threads for network calls.
 
 ## Phase 8: Hardware migration. **Partially met in simulation**
 

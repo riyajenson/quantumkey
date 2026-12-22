@@ -107,6 +107,8 @@ python -m quantumkey.authenticator.cli --vault vault.sqlite3 register alice --in
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 revoke alice <id> --with <own-id> --cosign-vault phone.sqlite3
 python -m quantumkey.bench --iterations 20
 python -m quantumkey.authenticator.calibrate --target-ms 250 500   # Argon2id parameters for a target unlock time
+python -m quantumkey.loadtest --users 20 --workers 8 --duration 30  # login throughput and latency percentiles
+python -m quantumkey.gui                                           # desktop authenticator (Phase 7, PySide6)
 ```
 
 Or on Linux in Docker, with liboqs built in Release mode:
@@ -123,14 +125,14 @@ If your network or antivirus inspects HTTPS (for example Norton's Web Shield), t
 docker build --secret id=extra_ca,src="C:\ProgramData\Norton\Antivirus\wscert.pem" -t quantumkey:dev .
 ```
 
-To run the server tests against PostgreSQL 17, share the database container's network so it is on loopback, which the test guard in `tests/helpers.py` requires:
+To run the test suite against PostgreSQL 17, share the database container's network so it is on loopback, which the test guard in `tests/helpers.py` requires:
 
 ```bash
 cid=$(docker run --rm -d -e POSTGRES_USER=qk_test_user -e POSTGRES_PASSWORD=qk_test_password -e POSTGRES_DB=qk_test_server postgres:17)
 until docker exec "$cid" pg_isready -U qk_test_user -d qk_test_server; do sleep 1; done; sleep 2
 docker run --rm --network "container:$cid" \
   -e QK_TEST_DATABASE_URL=postgresql+psycopg://qk_test_user:qk_test_password@127.0.0.1:5432/qk_test_server \
-  quantumkey:dev python -m pytest tests/server -q
+  quantumkey:dev python -m pytest -q
 docker stop "$cid"
 ```
 

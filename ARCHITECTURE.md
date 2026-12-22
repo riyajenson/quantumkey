@@ -16,6 +16,9 @@ QuantumKey must support a software authenticator first while allowing the crypto
 | Virtual token (separate process, framed protocol) | `quantumkey/authenticator/token.py`, `token_entry.py` |
 | Protocol client, CLI and account-log verifier | `quantumkey/authenticator/client.py`, `cli.py`, `audit.py` |
 | Argon2id calibration (E-04) | `quantumkey/authenticator/calibrate.py` |
+| Application services shared by CLI and GUI, approval prompt | `quantumkey/authenticator/services.py` |
+| Desktop GUI (Phase 7) | `quantumkey/gui/` |
+| Load test (Phase 6) | `quantumkey/loadtest.py` |
 | Evaluation harness | `quantumkey/bench.py` |
 
 The prototype refines the design below in one important way. The signing backend does not sign host-supplied bytes. It receives a structured request and builds the canonical message itself after checking the credential's policy (see [ADR 0005](docs/decisions/0005-structured-request-signing.md)). The "future USB backend" is represented by the virtual token, and software-to-token moves use key-export-free migration ([ADR 0006](docs/decisions/0006-key-export-free-migration.md)). The canonical message format is fixed in [ADR 0004](docs/decisions/0004-canonical-message.md) and [docs/API_CONTRACTS.md](docs/API_CONTRACTS.md).
