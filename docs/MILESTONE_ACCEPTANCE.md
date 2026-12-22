@@ -39,9 +39,22 @@ Gate: valid registration and login succeed repeatedly, and altered signatures, a
 
 Gate: no plaintext PIN or private key on disk, wrong PINs fail safely, modified ciphertext is detected. Met (vault tests). Also done: multiple credentials, PIN-checked deletion that overwrites the row (`cli delete`), PIN change and KDF-parameter upgrade (`cli change-pin`), opt-in unlocked sessions with a fixed lifetime and `lock()`, and vault format v3 with in-place migration from v2 (`tests/authenticator/`). Device identity: each vault and virtual token has a random id, sent at registration and migration and stored with the credential (self-reported, not attested; `tests/authenticator/test_device_identity.py`).
 
-## Phase 6: Hardening, observability, reproducibility. **Started**
+## Phase 6: Hardening, observability, reproducibility. **Met with limitations** (2026-12-21)
 
-Done: benchmark harness, Windows Debug and Linux Release results, and a CI workflow that runs the tests on SQLite and PostgreSQL and the benchmark on every PR and on pushes to `main` and `account-log`. The Docker image builds and passes the suite locally (BLOCKERS B-04). Rate limiting, a request-size cap and purging of expired rows are in (R-10). Account *changes* are recorded in a hash-chained account log that devices verify (ADR 0011). That log is not operational audit logging: logins, failures and rate-limit hits are not recorded. Still open: operational audit events, load tests, a clean-machine reproduction, E-11 on PostgreSQL, lockfile-based installs.
+Done: benchmark harness, Windows Debug and Linux Release results, and a CI workflow that runs the tests on SQLite and PostgreSQL and the benchmark on every PR and on pushes to `main` and `account-log`. The Docker image builds and passes the suite locally (BLOCKERS B-04). Rate limiting, a request-size cap and purging of expired rows are in (R-10). Account *changes* are recorded in a hash-chained account log that devices verify (ADR 0011). That log is not operational audit logging.
+
+Done on 2026-12-21:
+- **Operational audit events.** Logins, registrations, account changes, every refusal, and rate-limit and size-cap hits, as JSON lines on the `quantumkey.audit` logger (ADR 0014, `tests/server/test_audit_events.py`).
+- **Load tests.** `python -m quantumkey.loadtest`; E-12 results in `docs/evaluation/`.
+- **E-11 on PostgreSQL.** Storage per account.
+- **Lockfile-only installs.** The lockfile is complete (it was missing Alembic), and Docker and CI install exactly the lockfile with `pip check`. The base and PostgreSQL images are pinned by digest.
+- **Whole suite on PostgreSQL in CI.**
+- **Clean reproduction.** A `--no-cache` image build following only the README passed the whole suite on SQLite and on PostgreSQL 17 (405 tests at that commit). The benchmark ran in that container and reproduced the login wire bytes and key and signature sizes exactly.
+
+Limitations:
+- The clean reproduction ran in a fresh container on the development machine, not on a second physical machine.
+- Benchmark timings are machine- and load-dependent and were not reproduced.
+- Load tests ran only on the Windows development machine with one worker.
 
 ## Phase 7: Desktop GUI. **Met for a first version** (2026-12-21)
 
@@ -55,7 +68,7 @@ Gate: the GUI uses the same tested application services as the CLI and contains 
 
 ## Phase 8: Hardware migration. **Partially met in simulation**
 
-Gate: software and hardware backends pass the same signing-contract tests, and the server authenticates without knowing which produced the signature. Met for the software signer and the **virtual token** (`tests/e2e/test_migration.py`). Not met for real hardware.
+Gate: software and hardware backends pass the same signing-contract tests, and the server authenticates without knowing which produced the signature. Met for the software signer, the Python **virtual token** (`tests/e2e/test_migration.py`), and, in host simulation, a **C firmware core** of the token (`firmware/token`). The C core passes the same 17 contract tests as the Python token in the Docker image: login, migration and account changes through the relying party for all three variants, every operation's reference message, policy enforcement, and identical refusals (`tests/firmware/test_token_contract.py`). Not met for real hardware (B-01): the MCU port is planned in `docs/hardware/MCU_PORT_PLAN.md`.
 
 ## Merge checklist (per `PHASES.md`)
 
