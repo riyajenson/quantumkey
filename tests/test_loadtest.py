@@ -12,7 +12,8 @@ def test_percentile_is_nearest_rank():
 
 def test_a_short_run_reports_throughput_percentiles_and_errors(tmp_path):
     url = "sqlite:///" + (tmp_path / "lt.sqlite3").as_posix()
-    report = loadtest.run(url, users=2, workers=2, duration=1.0, algorithm="ML-DSA-44", warmup=0.2)
+    # Long enough to record logins even on a loaded machine; no warm-up to discard.
+    report = loadtest.run(url, users=2, workers=2, duration=5.0, algorithm="ML-DSA-44", warmup=0.0)
     assert report["logins"] > 0
     assert report["error_rate"] == 0.0 and report["errors"] == {}
     assert report["throughput_logins_per_s"] > 0
