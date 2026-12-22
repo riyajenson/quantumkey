@@ -20,11 +20,17 @@ CASES = Path(__file__).with_name("window_cases.py")
 def test_gui_cases_pass_in_their_own_process():
     if importlib.util.find_spec("PySide6") is None:
         pytest.skip("PySide6 is not installed (pip install -r phase2/requirements.lock.txt)")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    # Qt needs system libraries (libEGL, libxkbcommon, ...). The bare CI runner
+    # lacks them; the Docker image installs them and runs these cases there.
+    probe = subprocess.run([sys.executable, "-c", "import PySide6.QtWidgets"],
+                           capture_output=True, text=True, env=env, timeout=120)
+    if probe.returncode != 0 and "cannot open shared object file" in probe.stderr:
+        pytest.skip("Qt's system libraries are missing: " + probe.stderr.strip().splitlines()[-1])
     root = Path(__file__).resolve().parents[2]
     run = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(CASES)],
-        cwd=root, capture_output=True, text=True, timeout=600,
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+        cwd=root, capture_output=True, text=True, timeout=600, env=env,
     )
     summary = run.stdout.strip().splitlines()[-1] if run.stdout.strip() else ""
     assert run.returncode == 0, run.stdout[-4000:] + run.stderr[-2000:]
