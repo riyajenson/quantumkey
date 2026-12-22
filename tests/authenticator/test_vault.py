@@ -190,3 +190,14 @@ def test_vault_metadata_round_trips_and_is_per_key(tmp_path):
     reopened = Vault(vault.path)
     assert (reopened.get_meta("log-head:rp:alice"), reopened.get_meta("log-head:rp:bob")) == ("4:def", "0:123")
     assert reopened.device_id == vault.device_id  # the device id is untouched
+
+
+def test_check_pin_accepts_the_pin_and_refuses_others(tmp_path):
+    vault = Vault(tmp_path / "v.sqlite3", kdf=FAST)
+    vault.check_pin("anything")  # empty vault: nothing to check against
+    put(vault)
+    assert vault.check_pin("1234") is None
+    with pytest.raises(VaultUnlockError):
+        vault.check_pin("9999")
+    with pytest.raises(VaultError):
+        vault.check_pin("")

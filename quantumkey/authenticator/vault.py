@@ -276,6 +276,16 @@ class Vault:
     def unlock(self, pin: str, credential_id: str) -> bytes:
         return self._open(pin, self._row(credential_id))
 
+    def check_pin(self, pin: str) -> None:
+        """Raise VaultUnlockError unless `pin` opens this vault's first credential.
+        The decrypted key is dropped here and never returned. An empty vault
+        accepts any non-empty PIN (there is nothing to check it against)."""
+        if not pin:
+            raise VaultError("PIN must not be empty")
+        rows = self._rows()
+        if rows:
+            self._open(pin, rows[0])
+
     def change_pin(self, old_pin: str, new_pin: str, kdf: KdfParams | None = None) -> int:
         """Re-seal every credential under `new_pin` (and `kdf`, default this
         vault's parameters). All credentials must open with `old_pin`; if any
