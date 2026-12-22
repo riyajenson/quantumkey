@@ -9,6 +9,7 @@ FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae78
 ARG LIBOQS_VERSION=0.16.0
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates libssl-dev \
+      libegl1 libgl1 libxkbcommon0 libfontconfig1 libglib2.0-0 libdbus-1-3 \
  && rm -rf /var/lib/apt/lists/*
 # Prints the CA bundle for HTTPS downloads: the system bundle, plus the extra_ca secret if given.
 RUN printf '%s\n' '#!/bin/sh' \
@@ -40,4 +41,8 @@ RUN --mount=type=secret,id=extra_ca,required=false \
  && pip check \
  && rm /tmp/ca.pem
 COPY . .
+# The token firmware core built for the host (Phase 8): the contract tests in
+# tests/firmware run it next to the Python token.
+RUN make -C firmware/token
+ENV QK_C_TOKEN=/app/firmware/token/build/qk-token-host
 CMD ["python", "-m", "pytest", "-q"]
