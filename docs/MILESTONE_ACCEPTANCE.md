@@ -73,3 +73,19 @@ Gate: software and hardware backends pass the same signing-contract tests, and t
 ## Merge checklist (per `PHASES.md`)
 
 Before merging into `main`: review the docs against the code (last reconciled 2026-12-21 on `account-log`), confirm no secrets are committed (`git log -p` contains no key bytes; `.gitignore` covers `*.sqlite3`), run `python -m pytest -q`, and get team approval.
+
+### Merge checklist run (2026-12-22, `account-log` into `main`)
+
+| Item | Result |
+|---|---|
+| Docs reviewed against the code | Done 2026-12-21/22: stale branch references, the audit-events overclaim, formal-model wording, the KDF default, the removed status route and the trackers reconciled |
+| Requirements and assumptions current | Yes; open items are FR-14 (R-17), R-15, R-16, B-01 |
+| Deliverables present | Phases 1-5 met; 6 met with limitations; 7 met for a first version; 8 met in simulation only |
+| Security-sensitive behaviour reviewed | Reviewed by the author and covered by tests and the Tamarin model; **no independent review** |
+| Tests pass | Local Windows: SQLite 597 passed / 17 skipped, PostgreSQL 17.11 597 passed / 17 skipped (the skips are the C-token half, which needs the Linux build). Docker image: 614 passed, none skipped. CI: see the final report |
+| Failures and limitations documented | `docs/BLOCKERS.md`, `docs/RISK_REGISTER.md`, the "Not done" and limitation notes per phase |
+| No secrets committed | No vault, `.env`, key or PEM files tracked or ever added on the branch; no private-key markers or invite tokens in `git log -p main..account-log`; `.gitignore` covers `*.sqlite3` and `.env`. The only committed secret keys are NIST's published ACVP test keys in `tests/data/acvp/` |
+| Small, reviewable commits | Yes |
+| Working tree clean | Yes |
+| Merge shape | `main` is an ancestor of `account-log`: a fast-forward |
+| Team approval of the phase gates | **Pending** (the owner's decision) |
