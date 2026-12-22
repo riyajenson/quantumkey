@@ -169,9 +169,12 @@ def serve(stdin: BinaryIO, stdout: BinaryIO) -> None:
 class VirtualToken:
     """Host-side Signer proxy that talks to the token process."""
 
-    def __init__(self) -> None:
+    def __init__(self, command: list[str] | None = None) -> None:
+        """`command` runs another token that speaks the same framed protocol,
+        such as the C firmware built for the host (firmware/token); the default
+        is the Python token process."""
         self._process = subprocess.Popen(
-            [sys.executable, "-m", "quantumkey.authenticator.token_entry"],
+            command or [sys.executable, "-m", "quantumkey.authenticator.token_entry"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         )
