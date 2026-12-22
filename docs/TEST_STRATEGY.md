@@ -13,7 +13,11 @@
 | End to end | Register, login, migrate for all three ML-DSA variants, software and token | `tests/e2e` |
 | Cross-database | The server suite runs on SQLite and PostgreSQL 17 | `scripts/run_server_tests_postgres.sh`, CI |
 | Cross-platform | Windows (Debug) and Linux (Release) | `Dockerfile`, CI |
-| Performance | Latency, sizes, storage per variant | `python -m quantumkey.bench`, `docs/evaluation/` |
+| Performance | Latency, sizes, storage per variant; login throughput and percentiles | `python -m quantumkey.bench`, `python -m quantumkey.loadtest`, `docs/evaluation/` |
+| Interoperability | NIST ACVP sigVer, keyGen and sigGen vectors; OpenSSL 3.5 cross-verification | `tests/protocol/test_acvp*.py`, `scripts/crosscheck_openssl.py` |
+| Token contract | The same contract for the Python token and the C firmware core (C half runs in the Docker image) | `tests/firmware/test_token_contract.py` |
+| GUI | Offscreen PySide6 window against a real uvicorn relying party, in its own process | `tests/gui/` |
+| Audit events | No secret in any event; refusals and guard hits recorded | `tests/server/test_audit_events.py` |
 
 ## Rules
 
@@ -26,7 +30,7 @@
 ## Test infrastructure
 
 - `tests/helpers.py` provides the minimal protocol client, the fake clock and `database_url()`.
-- CI (`.github/workflows/ci.yml`) builds liboqs 0.16.0 in Release mode, then runs the whole suite on SQLite and the server suite on PostgreSQL.
+- CI (`.github/workflows/ci.yml`) builds liboqs 0.16.0 in Release mode, then runs the whole suite on SQLite and on PostgreSQL, both directly and in the Docker image.
 
 ## Not yet covered
 
