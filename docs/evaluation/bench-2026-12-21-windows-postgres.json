@@ -1,0 +1,177 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.12.10",
+  "processor": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+  "note": "in-process HTTP (no network); relying party on PostgreSQL 17.11 in Docker Desktop on the same machine; unoptimized (Debug) liboqs 0.16.0 build on Windows; vault Argon2id default t=2, 128 MiB (ADR 0015); machine otherwise idle",
+  "pid": 16328,
+  "results": [
+    {
+      "algorithm": "ML-DSA-44",
+      "iterations": 20,
+      "sizes_bytes": {
+        "public_key": 1312,
+        "signature": 2420
+      },
+      "primitives": {
+        "keygen": {
+          "median_ms": 0.488,
+          "mean_ms": 0.535,
+          "p95_ms": 0.88
+        },
+        "sign": {
+          "median_ms": 1.996,
+          "mean_ms": 2.208,
+          "p95_ms": 5.372
+        },
+        "verify": {
+          "median_ms": 0.583,
+          "mean_ms": 0.757,
+          "p95_ms": 2.638
+        }
+      },
+      "protocol_ms": {
+        "register_end_to_end": {
+          "median_ms": 1625.961,
+          "mean_ms": 1684.221,
+          "p95_ms": 3008.966
+        },
+        "login_end_to_end": {
+          "median_ms": 762.162,
+          "mean_ms": 1227.296,
+          "p95_ms": 3158.479
+        },
+        "login_end_to_end_in_session": {
+          "median_ms": 197.027,
+          "mean_ms": 211.657,
+          "p95_ms": 338.532
+        },
+        "software_signer_sign_incl_vault_unlock": {
+          "median_ms": 835.92,
+          "mean_ms": 783.7,
+          "p95_ms": 1339.565
+        }
+      },
+      "wire_bytes_json": {
+        "register_request_total": 5448,
+        "register_response_total": 290,
+        "login_request_total": 3354,
+        "login_response_total": 351
+      },
+      "server_database": "postgresql",
+      "server_db_bytes_per_credential": 13107,
+      "server_row_bytes_per_account": 7544
+    },
+    {
+      "algorithm": "ML-DSA-65",
+      "iterations": 20,
+      "sizes_bytes": {
+        "public_key": 1952,
+        "signature": 3309
+      },
+      "primitives": {
+        "keygen": {
+          "median_ms": 0.532,
+          "mean_ms": 0.902,
+          "p95_ms": 3.665
+        },
+        "sign": {
+          "median_ms": 3.465,
+          "mean_ms": 5.417,
+          "p95_ms": 26.62
+        },
+        "verify": {
+          "median_ms": 0.755,
+          "mean_ms": 1.298,
+          "p95_ms": 5.132
+        }
+      },
+      "protocol_ms": {
+        "register_end_to_end": {
+          "median_ms": 1067.667,
+          "mean_ms": 1710.276,
+          "p95_ms": 6210.474
+        },
+        "login_end_to_end": {
+          "median_ms": 619.826,
+          "mean_ms": 755.283,
+          "p95_ms": 2080.044
+        },
+        "login_end_to_end_in_session": {
+          "median_ms": 84.273,
+          "mean_ms": 112.465,
+          "p95_ms": 423.709
+        },
+        "software_signer_sign_incl_vault_unlock": {
+          "median_ms": 310.776,
+          "mean_ms": 329.846,
+          "p95_ms": 517.466
+        }
+      },
+      "wire_bytes_json": {
+        "register_request_total": 7486,
+        "register_response_total": 290,
+        "login_request_total": 4539,
+        "login_response_total": 351
+      },
+      "server_database": "postgresql",
+      "server_db_bytes_per_credential": 16384,
+      "server_row_bytes_per_account": 10216
+    },
+    {
+      "algorithm": "ML-DSA-87",
+      "iterations": 20,
+      "sizes_bytes": {
+        "public_key": 2592,
+        "signature": 4627
+      },
+      "primitives": {
+        "keygen": {
+          "median_ms": 1.416,
+          "mean_ms": 1.623,
+          "p95_ms": 5.251
+        },
+        "sign": {
+          "median_ms": 3.65,
+          "mean_ms": 4.064,
+          "p95_ms": 10.262
+        },
+        "verify": {
+          "median_ms": 1.533,
+          "mean_ms": 1.614,
+          "p95_ms": 2.358
+        }
+      },
+      "protocol_ms": {
+        "register_end_to_end": {
+          "median_ms": 702.042,
+          "mean_ms": 707.545,
+          "p95_ms": 900.233
+        },
+        "login_end_to_end": {
+          "median_ms": 414.025,
+          "mean_ms": 471.25,
+          "p95_ms": 1284.697
+        },
+        "login_end_to_end_in_session": {
+          "median_ms": 133.038,
+          "mean_ms": 132.843,
+          "p95_ms": 189.049
+        },
+        "software_signer_sign_incl_vault_unlock": {
+          "median_ms": 364.78,
+          "mean_ms": 417.118,
+          "p95_ms": 736.296
+        }
+      },
+      "wire_bytes_json": {
+        "register_request_total": 10097,
+        "register_response_total": 290,
+        "login_request_total": 6297,
+        "login_response_total": 352
+      },
+      "server_database": "postgresql",
+      "server_db_bytes_per_credential": 21299,
+      "server_row_bytes_per_account": 13472
+    }
+  ]
+}
