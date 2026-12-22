@@ -33,7 +33,8 @@ from datetime import datetime, timezone
 import httpx
 
 from quantumkey import crypto
-from quantumkey.authenticator.audit import AuditError, verify_log
+from quantumkey.authenticator import services
+from quantumkey.authenticator.audit import AuditError
 from quantumkey.authenticator.client import AuthClient, ServerRejected
 from quantumkey.authenticator.core import SigningRefused
 from quantumkey.authenticator.software import SoftwareSigner
@@ -93,42 +94,18 @@ def _own_credential(args: argparse.Namespace, signer: SoftwareSigner) -> str | N
 def _verify(
     args: argparse.Namespace, client: AuthClient, signer: SoftwareSigner, credential_id: str | None
 ):
-    """Verify the account log (and the server's credential list against it),
-    then pin the verified head so a later rewrite is detected (ADR 0011).
-    Raises AuditError on a bad log."""
-    key = f"log-head:{args.rp_id}:{args.username}"
-    pinned = signer.vault.get_meta(key)
-    token = client.login(args.username, signer, credential_id)
-    own = signer.public_credential(client.last_login_credential)
-    try:
-        log = client.account_log(token)
-        listing = client.credentials(token)
-    finally:
-        client.logout(token)
-    seq, _, digest = pinned.partition(":") if pinned else ("", "", "")
-    result = verify_log(
-        log["entries"], args.rp_id, server_credentials=listing,
-        pinned=(int(seq), digest) if pinned else None,
-        anchor=(own.credential_id, own.public_key),
-    )
-    signer.vault.set_meta(key, f"{result.head_seq}:{result.head_hash}")
-    return result
+    """Verify and pin the account log (services.verify_account). Raises AuditError on a bad log."""
+    return services.verify_account(client, signer, args.rp_id, args.username, credential_id)
 
 
 def _verified_head(
     args: argparse.Namespace, client: AuthClient, signer: SoftwareSigner, credential_id: str | None
 ) -> str | None:
-    """The log head to sign an account change on: the one just verified, or
-    None when this credential cannot sign in to audit (a recovery credential),
-    in which case the change is signed on the server's head (plan H5)."""
-    try:
-        return _verify(args, client, signer, credential_id).head_hash
-    except SigningRefused:
-        print(
-            "note: this credential cannot sign in to audit the log; signing on the server's log head",
-            file=sys.stderr,
-        )
-        return None
+    """The log head to sign an account change on (services.verified_head)."""
+    return services.verified_head(
+        client, signer, args.rp_id, args.username, credential_id,
+        note=lambda text: print(f"note: {text}", file=sys.stderr),
+    )
 
 
 def _audit(args: argparse.Namespace, client: AuthClient, signer: SoftwareSigner) -> int:
@@ -267,26 +244,24 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "audit":
                 return _audit(args, client, signer)
             elif args.command == "devices":
-                token = client.login(args.username, signer, _own_credential(args, signer))
-                try:
-                    held = {c.credential_id for c in signer.vault.list_credentials()}
-                    print("credential_id\tstatus\talgorithm\tdevice_id\tallowed_ops")
-                    for c in client.credentials(token):
-                        mark = "\t(this vault)" if c["credential_id"] in held else ""
-                        print(
-                            f"{c['credential_id']}\t{c['status']}\t{c['algorithm']}\t"
-                            f"{c['device_id'] or '-'}\t{','.join(c['allowed_ops'])}{mark}"
-                        )
-                    pending = client.pending_changes(token)
-                    if pending:
-                        print("pending changes (veto with: veto <username> <change-id>):")
-                    for p in pending:
-                        print(
-                            f"{p['change_id']}\t{p['operation']}\t{p['target_id']}\t"
-                            f"by {p['authorizer_id']}\tat {_when(p['effective_at'])}"
-                        )
-                finally:
-                    client.logout(token)
+                devices = services.list_devices(
+                    client, signer, args.username, _own_credential(args, signer)
+                )
+                held = {c.credential_id for c in signer.vault.list_credentials()}
+                print("credential_id\tstatus\talgorithm\tdevice_id\tallowed_ops")
+                for c in devices.credentials:
+                    mark = "\t(this vault)" if c["credential_id"] in held else ""
+                    print(
+                        f"{c['credential_id']}\t{c['status']}\t{c['algorithm']}\t"
+                        f"{c['device_id'] or '-'}\t{','.join(c['allowed_ops'])}{mark}"
+                    )
+                if devices.pending_changes:
+                    print("pending changes (veto with: veto <username> <change-id>):")
+                for p in devices.pending_changes:
+                    print(
+                        f"{p['change_id']}\t{p['operation']}\t{p['target_id']}\t"
+                        f"by {p['authorizer_id']}\tat {_when(p['effective_at'])}"
+                    )
             elif args.command == "enroll":
                 head = _verified_head(args, client, signer, args.credential_id)
                 new_signer = SoftwareSigner(args.new_vault, _new_pin())
