@@ -29,13 +29,13 @@ One SQLite table, `credentials`:
 | `format_version` | 3 | No |
 | `kdf_time_cost`, `kdf_memory_kib`, `kdf_parallelism` | Argon2id parameters this row was sealed with | No |
 
-A second table, `vault_meta`, holds `device_id`: a random `qkd-` + 32 hex characters created when the vault is first opened. It identifies the vault to relying parties; it is not secret and proves nothing.
+A second table, `vault_meta`, holds `device_id`: a random `qkd-` + 32 hex characters created when the vault is first opened. It identifies the vault to relying parties; it is not secret and proves nothing. It also holds, per relying party and account, the account-log head the device last verified (`log-head:<rp_id>:<username>` = `<seq>:<hash>`, ADR 0011). These values are not secret and not integrity-protected (R-16): whoever can write the file can reset them, as they can roll back the whole file.
 
 There is no PIN, derived key or plaintext private key on disk (`test_wrong_pin_cannot_sign_and_data_stays_private`). Every connection sets `PRAGMA secure_delete = ON`, so deleted and re-wrapped rows are overwritten in the file (`test_delete_needs_the_pin_and_removes_the_ciphertext_from_the_file`).
 
 ## 4. Cryptography
 
-- **KDF:** Argon2id, 32-byte output, fresh 16-byte salt per credential. New credentials use the vault's parameters, default time cost 3, memory 64 MiB, parallelism 1. One derivation takes about 256 ms on the Windows development machine and 129 ms on the CI runner, about 92% of a login (`docs/evaluation/bench-2026-11-06.json`, `docs/evaluation/kdf-calibration-2026-11-11-linux.json`). Parameters read from the file must lie within time cost 1-10, memory 8 MiB-1 GiB and parallelism 1-8, so a damaged or hostile file cannot make an unlock hang. Lowering them in the file only changes the derived key, so unlock fails.
+- **KDF:** Argon2id, 32-byte output, fresh 16-byte salt per credential. New credentials use the vault's parameters, default time cost 2, memory 128 MiB, parallelism 1 (ADR 0015): about 199 ms per derivation on the CI runner. Credentials sealed under the earlier default (time cost 3, 64 MiB: about 129 ms on the CI runner and 256 ms on the Windows development machine, about 92% of a login) keep their stored parameters and still open (`docs/evaluation/kdf-calibration-2026-11-11-linux.json`, ADR 0008). Parameters read from the file must lie within time cost 1-10, memory 8 MiB-1 GiB and parallelism 1-8, so a damaged or hostile file cannot make an unlock hang. Lowering them in the file only changes the derived key, so unlock fails.
 - **AEAD:** AES-256-GCM (pyca/cryptography), random 96-bit nonce. Each key encrypts exactly one message, so nonce reuse cannot occur.
 - **Associated data:** `"QuantumKey-vault-v2" 0x00` followed by length-prefixed credential id, algorithm and SHA-256(policy). The label is unchanged in v3 so upgraded rows still open. Editing any of these fields, or the ciphertext, makes unlock fail (`test_tampered_vault_policy_is_detected`).
 - **Errors:** a wrong PIN and damaged data raise the same `VaultUnlockError`.
@@ -44,11 +44,11 @@ There is no PIN, derived key or plaintext private key on disk (`test_wrong_pin_c
 
 | Operation | Behaviour |
 |---|---|
-| Create | Signer generates the key pair; vault seals and inserts; duplicate id raises `VaultError` |
+| Create | Signer generates the key pair; vault seals and inserts; duplicate id raises `VaultError`. If the signer or the relying party then refuses the registration, enrollment or migration, the client deletes the new row, so no orphaned credential remains; on a transport error the outcome is unknown and the row is kept (`test_a_refused_registration_leaves_no_credential_in_the_vault`) |
 | Use | Decrypt, sign, drop the reference. With `SoftwareSigner(unlock_ttl=N)` the key stays in memory for N seconds after the unlock (not after the last use), skipping Argon2id for further signatures; `lock()` ends all sessions. Default 0: no session. Policy is checked on every signature |
 | List | Public metadata only; no PIN needed |
 | Change PIN | `Vault.change_pin` / `cli change-pin`: every credential must open with the old PIN, then all are re-sealed with new salts and nonces under the new PIN and the vault's current parameters in one transaction. This is also how parameters are upgraded. On any failure nothing changes |
-| Delete | `Vault.delete` / `cli delete`: the PIN must open the credential first; the row is then removed and overwritten in the file. Copies elsewhere (backups, SSD wear-levelling) are not. The credential stays active on the server, which has no revoke endpoint |
+| Delete | `Vault.delete` / `cli delete`: the PIN must open the credential first; the row is then removed and overwritten in the file. Copies elsewhere (backups, SSD wear-levelling) are not. The credential stays active on the server until it is revoked there (`cli revoke`, ADR 0009) |
 | Migrate | Old key authorizes a new credential in another signer (see API contract); the vault row stays until deleted |
 | Upgrade | Opening a v2 vault adds the three KDF columns with the v2 parameters and sets `format_version` to 3. Keys and associated data are untouched. Unknown versions are refused on unlock |
 

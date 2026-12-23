@@ -1,0 +1,88 @@
+{
+  "openssl": "OpenSSL 3.5.10 1 Dec 2026 (Library: OpenSSL 3.5.10 1 Dec 2026)",
+  "liboqs": "0.16.0",
+  "all_agree": true,
+  "checks": [
+    {
+      "algorithm": "ML-DSA-44",
+      "message": "register",
+      "message_bytes": 190,
+      "openssl_verifies_liboqs": true,
+      "openssl_rejects_tampered": true,
+      "liboqs_verifies_openssl": true,
+      "liboqs_rejects_tampered": true
+    },
+    {
+      "algorithm": "ML-DSA-44",
+      "message": "login",
+      "message_bytes": 158,
+      "openssl_verifies_liboqs": true,
+      "openssl_rejects_tampered": true,
+      "liboqs_verifies_openssl": true,
+      "liboqs_rejects_tampered": true
+    },
+    {
+      "algorithm": "ML-DSA-44",
+      "message": "revoke_v2",
+      "message_bytes": 190,
+      "openssl_verifies_liboqs": true,
+      "openssl_rejects_tampered": true,
+      "liboqs_verifies_openssl": true,
+      "liboqs_rejects_tampered": true
+    },
+    {
+      "algorithm": "ML-DSA-65",
+      "message": "register",
+      "message_bytes": 190,
+      "openssl_verifies_liboqs": true,
+      "openssl_rejects_tampered": true,
+      "liboqs_verifies_openssl": true,
+      "liboqs_rejects_tampered": true
+    },
+    {
+      "algorithm": "ML-DSA-65",
+      "message": "login",
+      "message_bytes": 158,
+      "openssl_verifies_liboqs": true,
+      "openssl_rejects_tampered": true,
+      "liboqs_verifies_openssl": true,
+      "liboqs_rejects_tampered": true
+    },
+    {
+      "algorithm": "ML-DSA-65",
+      "message": "revoke_v2",
+      "message_bytes": 190,
+      "openssl_verifies_liboqs": true,
+      "openssl_rejects_tampered": true,
+      "liboqs_verifies_openssl": true,
+      "liboqs_rejects_tampered": true
+    },
+    {
+      "algorithm": "ML-DSA-87",
+      "message": "register",
+      "message_bytes": 190,
+      "openssl_verifies_liboqs": true,
+      "openssl_rejects_tampered": true,
+      "liboqs_verifies_openssl": true,
+      "liboqs_rejects_tampered": true
+    },
+    {
+      "algorithm": "ML-DSA-87",
+      "message": "login",
+      "message_bytes": 158,
+      "openssl_verifies_liboqs": true,
+      "openssl_rejects_tampered": true,
+      "liboqs_verifies_openssl": true,
+      "liboqs_rejects_tampered": true
+    },
+    {
+      "algorithm": "ML-DSA-87",
+      "message": "revoke_v2",
+      "message_bytes": 190,
+      "openssl_verifies_liboqs": true,
+      "openssl_rejects_tampered": true,
+      "liboqs_verifies_openssl": true,
+      "liboqs_rejects_tampered": true
+    }
+  ]
+}

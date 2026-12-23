@@ -38,7 +38,7 @@ _COMMANDS = {
     "public": {"cmd", "credential_id"},
     "sign": {
         "cmd", "credential_id", "operation", "rp_id", "transaction_id", "challenge", "target",
-        "revoke_target",
+        "revoke_target", "veto_change", "history_head",
     },
 }
 
@@ -137,6 +137,12 @@ def handle(core: SigningCore, message: dict, device_id: str = "") -> dict:
             revoke_target=None
             if message.get("revoke_target") is None
             else _text(message, "revoke_target"),
+            veto_change=None
+            if message.get("veto_change") is None
+            else _text(message, "veto_change"),
+            history_head=None
+            if message.get("history_head") is None
+            else _text(message, "history_head"),
         )
         signature = core.sign(_text(message, "credential_id"), request)
         return {"ok": True, "signature": crypto.b64e(signature)}
@@ -163,9 +169,12 @@ def serve(stdin: BinaryIO, stdout: BinaryIO) -> None:
 class VirtualToken:
     """Host-side Signer proxy that talks to the token process."""
 
-    def __init__(self) -> None:
+    def __init__(self, command: list[str] | None = None) -> None:
+        """`command` runs another token that speaks the same framed protocol,
+        such as the C firmware built for the host (firmware/token); the default
+        is the Python token process."""
         self._process = subprocess.Popen(
-            [sys.executable, "-m", "quantumkey.authenticator.token_entry"],
+            command or [sys.executable, "-m", "quantumkey.authenticator.token_entry"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         )
@@ -241,6 +250,8 @@ class VirtualToken:
                     "policy_hash": crypto.b64e(target.policy_hash),
                 },
                 "revoke_target": request.revoke_target,
+                "veto_change": request.veto_change,
+                "history_head": request.history_head,
             }
         )
         return crypto.b64d(reply["signature"])

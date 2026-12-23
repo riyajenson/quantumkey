@@ -1,6 +1,6 @@
 # ADR 0008: Keep the Argon2id default at 3 passes and 64 MiB
 
-**Status:** Accepted
+**Status:** Superseded by [ADR 0015](0015-argon2id-default-128mib.md) (2026-12-21)
 **Date:** 2026-11-12
 
 ## Decision

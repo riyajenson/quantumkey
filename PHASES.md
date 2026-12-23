@@ -7,14 +7,15 @@ Development is divided into reviewable phases. Each phase has a goal, assigned o
 Branches are organized by phase:
 
 ```text
-main       Stable, reviewed project baseline
-phase-1    Research, requirements, and threat model
-phase-2    Architecture validation and technical experiments
-phase-3    Protocol, end-to-end prototype, vault, evaluation, virtual token
-...
+main         Stable, reviewed project baseline
+phase-1      Research, requirements, and threat model (merged into main)
+phase-2      Architecture validation and technical experiments (merged into main)
+phase-3      Early prototype (merged into main; no longer current)
+account-log  Current work: everything on main plus delayed changes, quorum, the
+             account log, history-bound signatures and later phases
 ```
 
-`phase-3` carries the prototype work for Phases 3 onward. Current status for every phase and its gate is tracked in [docs/MILESTONE_ACCEPTANCE.md](docs/MILESTONE_ACCEPTANCE.md).
+As of 2026-12-21 `account-log` carries the current prototype; `main` lags it until the merge checklist below is run and the branch is merged. The older feature branches are merged into `main` or hold only rebased copies of commits already there. Current status for every phase and its gate is tracked in [docs/MILESTONE_ACCEPTANCE.md](docs/MILESTONE_ACCEPTANCE.md).
 
 Work should be committed in small, focused commits. Completed phase work should reach `main` through review rather than direct unreviewed development.
 

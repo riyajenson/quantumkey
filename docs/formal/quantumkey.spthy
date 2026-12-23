@@ -1,0 +1,217 @@
+theory QuantumKey
+begin
+
+/*
+ * Formal model of QuantumKey's signed operations (plan C1, closes B-03).
+ *
+ * Modelled: the canonical signed message, structured-request signing (the
+ * device builds every message itself and signs only operations its policy
+ * allows), login, enroll with the new key's proof of possession, revoke
+ * with a quorum of two distinct credentials, and veto. The server rebuilds
+ * each message from its own records and consumes each challenge once.
+ *
+ * Abstractions:
+ * - The canonical message is a tuple <'QK1', op, rp, tx, chal, cid, extra>.
+ *   The real encoding is domain-tagged and length-prefixed (ADR 0004), so
+ *   distinct field values give distinct byte strings.
+ * - ML-DSA is an ideal (EUF-CMA) signature; SHA-256 is an ideal hash.
+ * - The policy hash is omitted from the message: policies are modelled as
+ *   facts fixed when a credential is created (a daily or a recovery profile).
+ * - Timing (delays) and counting (the last-credential rule) are not modelled;
+ *   the database tests cover them.
+ * - Initial credentials are created honestly (invite-gated registration is
+ *   outside this model).
+ *
+ * Adversary: Dolev-Yao network, may compromise any device's key, and may
+ * enroll keys of its own wherever it can produce the needed signatures.
+ */
+
+builtins: signing, hashing
+
+restriction Equality:
+  "All x y #i. Eq(x, y) @i ==> x = y"
+
+restriction Inequality:
+  "All x #i. Neq(x, x) @i ==> F"
+
+// Credential ids are primary keys: one credential per id and relying party.
+restriction UniqueCredential:
+  "All rp cid #i #j. CredentialStored(rp, cid) @i & CredentialStored(rp, cid) @j ==> #i = #j"
+
+// -- credentials ----------------------------------------------------------------
+
+rule Create_Daily_Credential:
+    [ Fr(~cid), Fr(~sk) ]
+  --[ HonestKey(~cid, pk(~sk)), Profile(~cid, 'daily'), CredentialStored($RP, ~cid) ]->
+    [ !Ltk(~cid, ~sk, $RP)
+    , !Allows(~cid, 'login'), !Allows(~cid, 'enroll'), !Allows(~cid, 'revoke'), !Allows(~cid, 'veto')
+    , !ServerCred($RP, $A, ~cid, pk(~sk))
+    , Out(<~cid, pk(~sk)>) ]
+
+// Recovery profile: may enroll and revoke, never log in or veto.
+rule Create_Recovery_Credential:
+    [ Fr(~cid), Fr(~sk) ]
+  --[ HonestKey(~cid, pk(~sk)), Profile(~cid, 'recovery'), CredentialStored($RP, ~cid) ]->
+    [ !Ltk(~cid, ~sk, $RP)
+    , !Allows(~cid, 'enroll'), !Allows(~cid, 'revoke')
+    , !ServerCred($RP, $A, ~cid, pk(~sk))
+    , Out(<~cid, pk(~sk)>) ]
+
+rule Compromise_Device:
+    [ !Ltk(cid, sk, rp) ] --[ Compromised(cid) ]-> [ Out(sk) ]
+
+// -- devices: structured-request signing --------------------------------------------
+// The host supplies only the request fields; the device checks its policy and
+// relying party and builds the canonical message itself.
+
+rule Device_Sign_Login:
+    [ !Ltk(cid, sk, rp), !Allows(cid, 'login'), In(<tx, chal>) ]
+  --[ Signed(cid, 'login', rp, tx, chal, 'none') ]->
+    [ Out(sign(<'QK1', 'login', rp, tx, chal, cid, 'none'>, sk)) ]
+
+rule Device_Sign_Enroll:
+    [ !Ltk(cid, sk, rp), !Allows(cid, 'enroll'), In(<tx, chal, ncid, npk>) ]
+  --[ Signed(cid, 'enroll', rp, tx, chal, h(<ncid, npk>)) ]->
+    [ Out(sign(<'QK1', 'enroll', rp, tx, chal, cid, h(<ncid, npk>)>, sk)) ]
+
+rule Device_Sign_Revoke:
+    [ !Ltk(cid, sk, rp), !Allows(cid, 'revoke'), In(<tx, chal, target>) ]
+  --[ Signed(cid, 'revoke', rp, tx, chal, h(target)) ]->
+    [ Out(sign(<'QK1', 'revoke', rp, tx, chal, cid, h(target)>, sk)) ]
+
+rule Device_Sign_Veto:
+    [ !Ltk(cid, sk, rp), !Allows(cid, 'veto'), In(<tx, chal, change>) ]
+  --[ Signed(cid, 'veto', rp, tx, chal, h(<'veto', change>)) ]->
+    [ Out(sign(<'QK1', 'veto', rp, tx, chal, cid, h(<'veto', change>)>, sk)) ]
+
+// A new device being enrolled: a fresh key whose register signature proves
+// possession for this transaction.
+rule New_Device_Proof:
+    [ Fr(~ncid), Fr(~nsk), In(<rp, tx, chal>) ]
+  --[ HonestKey(~ncid, pk(~nsk)), Profile(~ncid, 'daily')
+    , Signed(~ncid, 'register', rp, tx, chal, h(pk(~nsk))) ]->
+    [ !Ltk(~ncid, ~nsk, rp)
+    , !Allows(~ncid, 'login'), !Allows(~ncid, 'enroll'), !Allows(~ncid, 'revoke'), !Allows(~ncid, 'veto')
+    , Out(<~ncid, pk(~nsk), sign(<'QK1', 'register', rp, tx, chal, ~ncid, h(pk(~nsk))>, ~nsk)>) ]
+
+// -- server -----------------------------------------------------------------------
+
+rule Server_Issue_Challenge:
+    [ Fr(~tx), Fr(~chal), In(<A, cid, op>) ]
+  --[ Issued($RP, ~tx) ]->
+    [ Challenge($RP, A, cid, op, ~tx, ~chal), Out(<$RP, A, cid, op, ~tx, ~chal>) ]
+
+rule Server_Accept_Login:
+    [ Challenge(rp, A, cid, 'login', tx, chal), !ServerCred(rp, A, cid, pk), In(s) ]
+  --[ Eq(verify(s, <'QK1', 'login', rp, tx, chal, cid, 'none'>, pk), true)
+    , AcceptLogin(rp, A, cid, pk, tx, chal) ]->
+    [ ]
+
+rule Server_Accept_Enroll:
+    [ Challenge(rp, A, cid, 'enroll', tx, chal), !ServerCred(rp, A, cid, pk), In(<ncid, npk, s, proof>) ]
+  --[ Eq(verify(s, <'QK1', 'enroll', rp, tx, chal, cid, h(<ncid, npk>)>, pk), true)
+    , Eq(verify(proof, <'QK1', 'register', rp, tx, chal, ncid, h(npk)>, npk), true)
+    , CredentialStored(rp, ncid)
+    , AcceptEnroll(rp, A, cid, pk, ncid, npk, tx, chal) ]->
+    [ !ServerCred(rp, A, ncid, npk) ]
+
+// Quorum 2: the authorizer and a distinct co-signer of the same account.
+rule Server_Accept_Revoke_Quorum2:
+    [ Challenge(rp, A, c1, 'revoke', tx, chal)
+    , !ServerCred(rp, A, c1, pk1), !ServerCred(rp, A, c2, pk2)
+    , In(<target, s1, s2>) ]
+  --[ Neq(c1, c2)
+    , Eq(verify(s1, <'QK1', 'revoke', rp, tx, chal, c1, h(target)>, pk1), true)
+    , Eq(verify(s2, <'QK1', 'revoke', rp, tx, chal, c2, h(target)>, pk2), true)
+    , AcceptRevoke(rp, A, target, c1, pk1, c2, pk2, tx, chal) ]->
+    [ ]
+
+rule Server_Accept_Veto:
+    [ Challenge(rp, A, cid, 'veto', tx, chal), !ServerCred(rp, A, cid, pk), In(<change, s>) ]
+  --[ Eq(verify(s, <'QK1', 'veto', rp, tx, chal, cid, h(<'veto', change>)>, pk), true)
+    , AcceptVeto(rp, A, change, cid, pk, tx, chal) ]->
+    [ ]
+
+// -- executability: every honest flow can complete ------------------------------
+
+lemma login_executable:
+  exists-trace
+  "Ex rp A cid pk tx chal #i. AcceptLogin(rp, A, cid, pk, tx, chal) @i
+     & not (Ex c #r. Compromised(c) @r)"
+
+lemma enroll_executable:
+  exists-trace
+  "Ex rp A cid pk ncid npk tx chal #i. AcceptEnroll(rp, A, cid, pk, ncid, npk, tx, chal) @i
+     & not (Ex c #r. Compromised(c) @r)"
+
+lemma revoke_executable:
+  exists-trace
+  "Ex rp A target c1 pk1 c2 pk2 tx chal #i. AcceptRevoke(rp, A, target, c1, pk1, c2, pk2, tx, chal) @i
+     & not (Ex c #r. Compromised(c) @r)"
+
+lemma veto_executable:
+  exists-trace
+  "Ex rp A change cid pk tx chal #i. AcceptVeto(rp, A, change, cid, pk, tx, chal) @i
+     & not (Ex c #r. Compromised(c) @r)"
+
+// -- security properties -----------------------------------------------------------
+
+// Lemma 2: login authenticates the device, for this relying party, transaction
+// and challenge, unless the device was compromised.
+lemma login_agreement:
+  "All rp A cid pk tx chal #i #h.
+     AcceptLogin(rp, A, cid, pk, tx, chal) @i & HonestKey(cid, pk) @h
+     ==> (Ex #j. Signed(cid, 'login', rp, tx, chal, 'none') @j & #j < #i)
+         | (Ex #r. Compromised(cid) @r)"
+
+// Each challenge is accepted at most once (no replay).
+lemma login_injective:
+  "All rp A A2 cid cid2 pk pk2 tx chal chal2 #i #k.
+     AcceptLogin(rp, A, cid, pk, tx, chal) @i & AcceptLogin(rp, A2, cid2, pk2, tx, chal2) @k
+     ==> #i = #k"
+
+// A recovery credential never logs in unless its key is compromised.
+lemma recovery_never_logs_in:
+  "All rp A cid pk tx chal #i #h #p.
+     AcceptLogin(rp, A, cid, pk, tx, chal) @i & HonestKey(cid, pk) @h & Profile(cid, 'recovery') @p
+     ==> Ex #r. Compromised(cid) @r"
+
+// Lemma 3: enrollment needs the authorizer's enroll signature over exactly
+// this new credential and key ...
+lemma enroll_authorized:
+  "All rp A cid pk ncid npk tx chal #i #h.
+     AcceptEnroll(rp, A, cid, pk, ncid, npk, tx, chal) @i & HonestKey(cid, pk) @h
+     ==> (Ex #j. Signed(cid, 'enroll', rp, tx, chal, h(<ncid, npk>)) @j & #j < #i)
+         | (Ex #r. Compromised(cid) @r)"
+
+// ... and the new key's proof of possession: nobody can enroll another
+// device's public key under a different credential id.
+lemma enroll_proof_of_possession:
+  "All rp A cid pk ncid npk tx chal k #i #h.
+     AcceptEnroll(rp, A, cid, pk, ncid, npk, tx, chal) @i & HonestKey(k, npk) @h
+     ==> k = ncid | (Ex #r. Compromised(k) @r)"
+
+// Lemma 3, quorum: a revocation needs both distinct signers' revoke signatures
+// over this target. One compromised device is not enough.
+lemma revoke_needs_both_signers:
+  "All rp A target c1 pk1 c2 pk2 tx chal #i #a #b.
+     AcceptRevoke(rp, A, target, c1, pk1, c2, pk2, tx, chal) @i
+     & HonestKey(c1, pk1) @a & HonestKey(c2, pk2) @b
+     ==> not (c1 = c2)
+         & ((Ex #j. Signed(c1, 'revoke', rp, tx, chal, h(target)) @j) | (Ex #r. Compromised(c1) @r))
+         & ((Ex #k. Signed(c2, 'revoke', rp, tx, chal, h(target)) @k) | (Ex #s. Compromised(c2) @s))"
+
+// Lemma 4: a veto was signed by an account credential for exactly this change.
+lemma veto_authorized:
+  "All rp A change cid pk tx chal #i #h.
+     AcceptVeto(rp, A, change, cid, pk, tx, chal) @i & HonestKey(cid, pk) @h
+     ==> (Ex #j. Signed(cid, 'veto', rp, tx, chal, h(<'veto', change>)) @j & #j < #i)
+         | (Ex #r. Compromised(cid) @r)"
+
+// Lemma 1, operation separation, follows from the agreement lemmas above:
+// each acceptance requires a signature over its own operation, relying
+// party, transaction, challenge and binding, so a signature made for one is
+// never accepted as another. docs/formal/README.md lists model mutants in
+// which dropping one of these checks lets Tamarin find an attack.
+
+end

@@ -2,7 +2,7 @@
 
 > **Purpose:** Establish a reliable working baseline for any contributor or coding agent entering this repository. This file is an operating guide, not evidence that any feature exists. The actual repository, code, documentation, Git state, and hardware artifacts are authoritative.
 >
-> **Current state (2026-11-06):** The repository was audited and a prototype now exists on the `phase-3` branch (`quantumkey/` package, `tests/`). Phase status is tracked in `docs/MILESTONE_ACCEPTANCE.md`, and candidate contributions and limits in `docs/RESEARCH_NOTES.md`. Sections 4–10 below remain the operating principles; verify any specific claim against the code.
+> **Current state (2026-12-21):** The current prototype is on the `account-log` branch (`quantumkey/` package, `tests/`); `main` lags it until the next merge. Phase status is tracked in `docs/MILESTONE_ACCEPTANCE.md`, and candidate contributions and limits in `docs/RESEARCH_NOTES.md`. Sections 4–10 below remain the operating principles; verify any specific claim against the code.
 
 ## 1. Project identity
 

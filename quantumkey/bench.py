@@ -67,10 +67,51 @@ class Counting:
         return response
 
 
-def bench_variant(algorithm: str, iterations: int, workdir: Path) -> dict:
+# Tables that grow with each account (challenges and sessions are purged).
+ACCOUNT_TABLES = ("users", "credentials", "account_log")
+
+
+def _reset_postgres(url: str) -> None:
+    """Start each variant on an empty schema, as the SQLite run starts on a new file."""
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        connection.execute(text("DROP SCHEMA public CASCADE"))
+        connection.execute(text("CREATE SCHEMA public"))
+    engine.dispose()
+
+
+def _postgres_sizes(engine) -> tuple[int, int]:
+    """(relation bytes of the account tables incl. indexes and TOAST, logical
+    row bytes of those tables). The first is page-quantized; the second is not."""
+    from sqlalchemy import text
+
+    with engine.connect() as connection:
+        relation = sum(
+            connection.execute(text(f"SELECT pg_total_relation_size('{t}')")).scalar_one()
+            for t in ACCOUNT_TABLES
+        )
+        rows = sum(
+            connection.execute(text(f"SELECT coalesce(sum(pg_column_size(t.*)), 0) FROM {t} t")).scalar_one()
+            for t in ACCOUNT_TABLES
+        )
+    return int(relation), int(rows)
+
+
+def bench_variant(
+    algorithm: str, iterations: int, workdir: Path, database_url: str | None = None
+) -> dict:
     db_path = workdir / f"rp-{algorithm}.sqlite3"
+    if database_url and database_url.startswith("sqlite:///"):
+        db_path = Path(database_url.removeprefix("sqlite:///"))  # measure the file it names
+    postgres = bool(database_url and database_url.startswith("postgresql"))
+    if postgres:
+        _reset_postgres(database_url)
+    url = database_url or "sqlite:///" + db_path.as_posix()
     # One client makes every request, so the per-IP rate limit is off for the benchmark.
-    http = TestClient(create_app("sqlite:///" + db_path.as_posix(), rp_id=RP_ID, rate_limit=None))
+    http = TestClient(create_app(url, rp_id=RP_ID, rate_limit=None))
+    engine = http.app.state.rp.engine
     counting = Counting(http)
     client = AuthClient(counting, RP_ID)
     signer = SoftwareSigner(workdir / f"vault-{algorithm}.sqlite3", pin="bench-pin")
@@ -90,7 +131,10 @@ def bench_variant(algorithm: str, iterations: int, workdir: Path) -> dict:
 
     register_ms, login_ms = [], []
     register_bytes = login_bytes = (0, 0)
-    size_before = db_path.stat().st_size if db_path.exists() else 0
+    if postgres:
+        size_before, rows_before = _postgres_sizes(engine)
+    else:
+        size_before = db_path.stat().st_size if db_path.exists() else 0
     for i in range(iterations):
         invite = http.app.state.rp.issue_invite(f"user{i}")  # operator step, not timed
         before = (counting.sent, counting.received)
@@ -102,7 +146,10 @@ def bench_variant(algorithm: str, iterations: int, workdir: Path) -> dict:
         login_ms.append(timed(lambda: client.login(f"user{i}", signer)))
         after = (counting.sent, counting.received)
         login_bytes = (after[0] - mid[0], after[1] - mid[1])
-    size_after = db_path.stat().st_size
+    if postgres:
+        size_after, rows_after = _postgres_sizes(engine)
+    else:
+        size_after = db_path.stat().st_size
 
     # Policy check + canonical message cost, isolated from the signature itself.
     credential = signer.vault.list_credentials()[0]
@@ -143,7 +190,12 @@ def bench_variant(algorithm: str, iterations: int, workdir: Path) -> dict:
             "login_request_total": login_bytes[0],
             "login_response_total": login_bytes[1],
         },
+        "server_database": "postgresql" if postgres else "sqlite",
         "server_db_bytes_per_credential": round((size_after - size_before) / iterations),
+        **(
+            {"server_row_bytes_per_account": round((rows_after - rows_before) / iterations)}
+            if postgres else {}
+        ),
     }
 
 
@@ -153,9 +205,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--note", default="in-process HTTP (no network); unoptimized liboqs build on Windows"
     )
+    parser.add_argument(
+        "--database-url",
+        help="relying-party database; default a new SQLite file per variant. A PostgreSQL "
+        "database is emptied before each variant, so use a dedicated qk_* database.",
+    )
     args = parser.parse_args(argv)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        results = [bench_variant(a, args.iterations, Path(tmp)) for a in crypto.ALGORITHMS]
+        results = [
+            bench_variant(a, args.iterations, Path(tmp), args.database_url) for a in crypto.ALGORITHMS
+        ]
     print(
         json.dumps(
             {

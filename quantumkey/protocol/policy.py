@@ -19,6 +19,9 @@ from quantumkey.protocol.message import Operation
 # migrate. Kept offline, it replaces every lost device (ADR 0009).
 RECOVERY_OPS = ("register", "enroll", "revoke")
 
+MAX_DELAY_SECONDS = 30 * 24 * 3600
+MAX_QUORUM = 8
+
 
 class PolicyError(ValueError):
     """Raised for malformed policies or policy violations."""
@@ -27,9 +30,17 @@ class PolicyError(ValueError):
 @dataclass(frozen=True)
 class Policy:
     rp_id: str
-    allowed_ops: tuple[str, ...] = ("register", "login", "migrate", "enroll", "revoke")
+    allowed_ops: tuple[str, ...] = (
+        "register", "login", "migrate", "enroll", "revoke", "veto"
+    )
     not_after: int | None = None  # unix seconds; None means no expiry
     max_signs_per_minute: int = 30
+    # Account changes this credential signs take effect only after this many
+    # seconds, during which another credential can veto them.
+    delay_seconds: int = 0
+    # Account changes this credential signs need this many distinct signers
+    # from the account (capped at its number of active credentials).
+    quorum: int = 1
 
     def __post_init__(self) -> None:
         valid = {op.name.lower() for op in Operation}
@@ -54,6 +65,12 @@ class Policy:
             raise PolicyError(f"allowed_ops must be a non-empty subset of {sorted(valid)}")
         if self.max_signs_per_minute < 1:
             raise PolicyError("max_signs_per_minute must be positive")
+        for name, value, low, high in (
+            ("delay_seconds", self.delay_seconds, 0, MAX_DELAY_SECONDS),
+            ("quorum", self.quorum, 1, MAX_QUORUM),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise PolicyError(f"{name} must be an integer from {low} to {high}")
 
     def canonical_bytes(self) -> bytes:
         document = {
@@ -62,6 +79,12 @@ class Policy:
             "not_after": self.not_after,
             "rp_id": self.rp_id,
         }
+        # Present only when set, so policies written before these fields existed
+        # keep their exact bytes and hash.
+        if self.delay_seconds:
+            document["delay_seconds"] = self.delay_seconds
+        if self.quorum != 1:
+            document["quorum"] = self.quorum
         return json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     def digest(self) -> bytes:
@@ -78,6 +101,8 @@ class Policy:
                 allowed_ops=tuple(document["allowed_ops"]),
                 not_after=document["not_after"],
                 max_signs_per_minute=document["max_signs_per_minute"],
+                delay_seconds=document.get("delay_seconds", 0),
+                quorum=document.get("quorum", 1),
             )
         # Python's json raises RecursionError, not ValueError, on deeply nested input.
         except (ValueError, KeyError, TypeError, RecursionError) as exc:

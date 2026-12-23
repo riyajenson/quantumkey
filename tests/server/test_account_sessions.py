@@ -129,3 +129,22 @@ def test_expired_sessions_are_purged(client, clock):
     assert client.app.state.rp.purge_expired()[2] == 1
     with Session(client.app.state.rp.engine) as session:
         assert session.scalars(select(AuthSession)).all() == []
+
+
+def test_credential_status_is_not_served_without_a_session(client):
+    cred = register(client, "alice")
+    assert client.get(f"/credentials/{cred.credential_id}").status_code == 404
+    assert client.get("/credentials/unknown").status_code == 404
+
+
+def test_the_operator_reads_a_credentials_status(tmp_path, capsys):
+    from quantumkey.server import admin
+    from quantumkey.server.app import create_app
+    from tests.helpers import database_url
+
+    url = database_url(tmp_path)
+    app_client = TestClient(create_app(url, rp_id=RP_ID))
+    cred = register(app_client, "alice")
+    assert admin.main(["--database-url", url, "status", cred.credential_id]) == 0
+    assert capsys.readouterr().out.split() == [cred.credential_id, "active", "-", "-"]
+    assert admin.main(["--database-url", url, "status", "nope"]) == 1

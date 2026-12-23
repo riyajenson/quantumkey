@@ -1,0 +1,2482 @@
+maude tool: 'maude'
+ checking version: 3.5.1. OK.
+ checking installation: OK.
+[Theory QuantumKey] Theory loaded
+[Theory QuantumKey] Theory translated
+[Theory QuantumKey] Derivation checks started
+[Theory QuantumKey] Derivation checks ended
+[Theory QuantumKey] Theory closed
+[Saturating Sources] Step 1 (Max 5)
+[Saturating Sources] Done
+theory QuantumKey
+
+begin
+
+// Function signature and definition of the equational theory E
+
+functions: fst/1, h/1, pair/2, pk/1, sign/2, snd/1, true/0, verify/3
+equations:
+    fst(<x.1, x.2>) = x.1,
+    snd(<x.1, x.2>) = x.2,
+    verify(sign(x.1, x.2), x.1, pk(x.2)) = true
+
+restriction Equality:
+  "∀ x y #i. (Eq( x, y ) @ #i) ⇒ (x = y)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ x y #i. (Eq( x, y ) @ #i) ⇒ (x = y)"
+  */
+
+restriction Inequality:
+  "∀ x #i. (Neq( x, x ) @ #i) ⇒ (⊥)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ x #i. (Neq( x, x ) @ #i) ⇒ (⊥)"
+  */
+
+restriction UniqueCredential:
+  "∀ rp cid #i #j.
+    ((CredentialStored( rp, cid ) @ #i) ∧
+     (CredentialStored( rp, cid ) @ #j)) ⇒
+    (#i = #j)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ rp cid #i #j.
+    ((CredentialStored( rp, cid ) @ #i) ∧
+     (CredentialStored( rp, cid ) @ #j)) ⇒
+    (#i = #j)"
+  */
+
+rule (modulo E) Create_Daily_Credential:
+   [ Fr( ~cid ), Fr( ~sk ) ]
+  --[
+  HonestKey( ~cid, pk(~sk) ), Profile( ~cid, 'daily' ),
+  CredentialStored( $RP, ~cid )
+  ]->
+   [
+   !Ltk( ~cid, ~sk, $RP ), !Allows( ~cid, 'login' ),
+   !Allows( ~cid, 'enroll' ), !Allows( ~cid, 'revoke' ),
+   !Allows( ~cid, 'veto' ), !ServerCred( $RP, $A, ~cid, pk(~sk) ),
+   Out( <~cid, pk(~sk)> )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Create_Recovery_Credential:
+   [ Fr( ~cid ), Fr( ~sk ) ]
+  --[
+  HonestKey( ~cid, pk(~sk) ), Profile( ~cid, 'recovery' ),
+  CredentialStored( $RP, ~cid )
+  ]->
+   [
+   !Ltk( ~cid, ~sk, $RP ), !Allows( ~cid, 'enroll' ),
+   !Allows( ~cid, 'revoke' ), !ServerCred( $RP, $A, ~cid, pk(~sk) ),
+   Out( <~cid, pk(~sk)> )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Compromise_Device:
+   [ !Ltk( cid, sk, rp ) ] --[ Compromised( cid ) ]-> [ Out( sk ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Device_Sign_Login:
+   [ !Ltk( cid, sk, rp ), !Allows( cid, 'login' ), In( <tx, chal> ) ]
+  --[ Signed( cid, 'login', rp, tx, chal, 'none' ) ]->
+   [ Out( sign(<'QK1', 'login', rp, tx, chal, cid, 'none'>, sk) ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Device_Sign_Enroll:
+   [
+   !Ltk( cid, sk, rp ), !Allows( cid, 'enroll' ),
+   In( <tx, chal, ncid, npk> )
+   ]
+  --[ Signed( cid, 'enroll', rp, tx, chal, h(<ncid, npk>) ) ]->
+   [ Out( sign(<'QK1', 'enroll', rp, tx, chal, cid, h(<ncid, npk>)>, sk) ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Device_Sign_Revoke:
+   [ !Ltk( cid, sk, rp ), !Allows( cid, 'revoke' ), In( <tx, chal, target> )
+   ]
+  --[ Signed( cid, 'revoke', rp, tx, chal, h(target) ) ]->
+   [ Out( sign(<'QK1', 'revoke', rp, tx, chal, cid, h(target)>, sk) ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Device_Sign_Veto:
+   [ !Ltk( cid, sk, rp ), !Allows( cid, 'veto' ), In( <tx, chal, change> ) ]
+  --[ Signed( cid, 'veto', rp, tx, chal, h(<'veto', change>) ) ]->
+   [
+   Out( sign(<'QK1', 'veto', rp, tx, chal, cid, h(<'veto', change>)>, sk) )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) New_Device_Proof:
+   [ Fr( ~ncid ), Fr( ~nsk ), In( <rp, tx, chal> ) ]
+  --[
+  HonestKey( ~ncid, pk(~nsk) ), Profile( ~ncid, 'daily' ),
+  Signed( ~ncid, 'register', rp, tx, chal, h(pk(~nsk)) )
+  ]->
+   [
+   !Ltk( ~ncid, ~nsk, rp ), !Allows( ~ncid, 'login' ),
+   !Allows( ~ncid, 'enroll' ), !Allows( ~ncid, 'revoke' ),
+   !Allows( ~ncid, 'veto' ),
+   Out( <~ncid, pk(~nsk), 
+         sign(<'QK1', 'register', rp, tx, chal, ~ncid, h(pk(~nsk))>, ~nsk)>
+   )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Server_Issue_Challenge:
+   [ Fr( ~tx ), Fr( ~chal ), In( <A, cid, op> ) ]
+  --[ Issued( $RP, ~tx ) ]->
+   [
+   Challenge( $RP, A, cid, op, ~tx, ~chal ),
+   Out( <$RP, A, cid, op, ~tx, ~chal> )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Server_Accept_Login:
+   [
+   Challenge( rp, A, cid, 'login', tx, chal ),
+   !ServerCred( rp, A, cid, pk ), In( s )
+   ]
+  --[
+  Eq( verify(s, <'QK1', 'login', rp, tx, chal, cid, 'none'>, pk), true ),
+  AcceptLogin( rp, A, cid, pk, tx, chal )
+  ]->
+   [ ]
+
+  /*
+  rule (modulo AC) Server_Accept_Login:
+     [
+     Challenge( rp, A, cid, 'login', tx, chal ),
+     !ServerCred( rp, A, cid, pk ), In( s )
+     ]
+    --[ Eq( z, true ), AcceptLogin( rp, A, cid, pk, tx, chal ) ]->
+     [ ]
+    variants (modulo AC)
+    1. chal  = chal.11
+       cid   = cid.12
+       pk    = pk.13
+       rp    = rp.14
+       s     = s.15
+       tx    = tx.16
+       z     = verify(s.15,
+                      <'QK1', 'login', rp.14, tx.16, chal.11, cid.12, 'none'>, pk.13)
+    
+    2. chal  = chal.15
+       cid   = cid.16
+       pk    = pk(x.25)
+       rp    = rp.18
+       s     = sign(<'QK1', 'login', rp.18, tx.20, chal.15, cid.16, 'none'>,
+                    x.25)
+       tx    = tx.20
+       z     = true
+  */
+
+rule (modulo E) Server_Accept_Enroll:
+   [
+   Challenge( rp, A, cid, 'enroll', tx, chal ),
+   !ServerCred( rp, A, cid, pk ), In( <ncid, npk, s, proof> )
+   ]
+  --[
+  Eq( verify(s, <'QK1', 'enroll', rp, tx, chal, cid, h(<ncid, npk>)>, pk),
+      true
+  ),
+  Eq( verify(proof, <'QK1', 'register', rp, tx, chal, ncid, h(npk)>, npk),
+      true
+  ),
+  CredentialStored( rp, ncid ),
+  AcceptEnroll( rp, A, cid, pk, ncid, npk, tx, chal )
+  ]->
+   [ !ServerCred( rp, A, ncid, npk ) ]
+
+  // loop breaker: [1]
+  /*
+  rule (modulo AC) Server_Accept_Enroll:
+     [
+     Challenge( rp, A, cid, 'enroll', tx, chal ),
+     !ServerCred( rp, A, cid, pk ), In( <ncid, npk, s, proof> )
+     ]
+    --[
+    Eq( z, true ), Eq( z.1, true ), CredentialStored( rp, ncid ),
+    AcceptEnroll( rp, A, cid, pk, ncid, npk, tx, chal )
+    ]->
+     [ !ServerCred( rp, A, ncid, npk ) ]
+    variants (modulo AC)
+    1. chal  = chal.15
+       cid   = cid.16
+       ncid  = ncid.17
+       npk   = npk.18
+       pk    = pk.19
+       proof = proof.20
+       rp    = rp.21
+       s     = s.22
+       tx    = tx.23
+       z     = verify(s.22,
+                      <'QK1', 'enroll', rp.21, tx.23, chal.15, cid.16, h(<ncid.17, npk.18>)>,
+                      pk.19)
+       z.1   = verify(proof.20,
+                      <'QK1', 'register', rp.21, tx.23, chal.15, ncid.17, h(npk.18)>, npk.18)
+    
+    2. chal  = chal.21
+       cid   = cid.22
+       ncid  = ncid.23
+       npk   = pk(x.36)
+       pk    = pk(x.37)
+       proof = sign(<'QK1', 'register', rp.27, tx.29, chal.21, ncid.23, 
+                     h(pk(x.36))>,
+                    x.36)
+       rp    = rp.27
+       s     = sign(<'QK1', 'enroll', rp.27, tx.29, chal.21, cid.22, 
+                     h(<ncid.23, pk(x.36)>)>,
+                    x.37)
+       tx    = tx.29
+       z     = true
+       z.1   = true
+    
+    3. chal  = chal.22
+       cid   = cid.23
+       ncid  = ncid.24
+       npk   = pk(x.37)
+       pk    = pk.26
+       proof = sign(<'QK1', 'register', rp.28, tx.30, chal.22, ncid.24, 
+                     h(pk(x.37))>,
+                    x.37)
+       rp    = rp.28
+       s     = s.29
+       tx    = tx.30
+       z     = verify(s.29,
+                      <'QK1', 'enroll', rp.28, tx.30, chal.22, cid.23, h(<ncid.24, pk(x.37)>)>,
+                      pk.26)
+       z.1   = true
+    
+    4. chal  = chal.23
+       cid   = cid.24
+       ncid  = ncid.25
+       npk   = npk.26
+       pk    = pk(x.39)
+       proof = proof.28
+       rp    = rp.29
+       s     = sign(<'QK1', 'enroll', rp.29, tx.31, chal.23, cid.24, 
+                     h(<ncid.25, npk.26>)>,
+                    x.39)
+       tx    = tx.31
+       z     = true
+       z.1   = verify(proof.28,
+                      <'QK1', 'register', rp.29, tx.31, chal.23, ncid.25, h(npk.26)>, npk.26)
+    // loop breaker: [1]
+  */
+
+rule (modulo E) Server_Accept_Revoke_Quorum2:
+   [
+   Challenge( rp, A, c1, 'revoke', tx, chal ),
+   !ServerCred( rp, A, c1, pk1 ), !ServerCred( rp, A, c2, pk2 ),
+   In( <target, s1, s2> )
+   ]
+  --[
+  Neq( c1, c2 ),
+  Eq( verify(s1, <'QK1', 'revoke', rp, tx, chal, c1, h(target)>, pk1), true
+  ),
+  Eq( verify(s2, <'QK1', 'revoke', rp, tx, chal, c2, h(target)>, pk2), true
+  ),
+  AcceptRevoke( rp, A, target, c1, pk1, c2, pk2, tx, chal )
+  ]->
+   [ ]
+
+  /*
+  rule (modulo AC) Server_Accept_Revoke_Quorum2:
+     [
+     Challenge( rp, A, c1, 'revoke', tx, chal ),
+     !ServerCred( rp, A, c1, pk1 ), !ServerCred( rp, A, c2, pk2 ),
+     In( <target, s1, s2> )
+     ]
+    --[
+    Neq( c1, c2 ), Eq( z, true ), Eq( z.1, true ),
+    AcceptRevoke( rp, A, target, c1, pk1, c2, pk2, tx, chal )
+    ]->
+     [ ]
+    variants (modulo AC)
+    1. c1    = c1.16
+       c2    = c2.17
+       chal  = chal.18
+       pk1   = pk1.19
+       pk2   = pk2.20
+       rp    = rp.21
+       s1    = s1.22
+       s2    = s2.23
+       target
+             = target.24
+       tx    = tx.25
+       z     = verify(s1.22,
+                      <'QK1', 'revoke', rp.21, tx.25, chal.18, c1.16, h(target.24)>, pk1.19)
+       z.1   = verify(s2.23,
+                      <'QK1', 'revoke', rp.21, tx.25, chal.18, c2.17, h(target.24)>, pk2.20)
+    
+    2. c1    = c1.23
+       c2    = c2.24
+       chal  = chal.25
+       pk1   = pk(x.39)
+       pk2   = pk(x.40)
+       rp    = rp.28
+       s1    = sign(<'QK1', 'revoke', rp.28, tx.32, chal.25, c1.23, h(target.31)
+                    >,
+                    x.39)
+       s2    = sign(<'QK1', 'revoke', rp.28, tx.32, chal.25, c2.24, h(target.31)
+                    >,
+                    x.40)
+       target
+             = target.31
+       tx    = tx.32
+       z     = true
+       z.1   = true
+    
+    3. c1    = c1.24
+       c2    = c2.25
+       chal  = chal.26
+       pk1   = pk1.27
+       pk2   = pk(x.40)
+       rp    = rp.29
+       s1    = s1.30
+       s2    = sign(<'QK1', 'revoke', rp.29, tx.33, chal.26, c2.25, h(target.32)
+                    >,
+                    x.40)
+       target
+             = target.32
+       tx    = tx.33
+       z     = verify(s1.30,
+                      <'QK1', 'revoke', rp.29, tx.33, chal.26, c1.24, h(target.32)>, pk1.27)
+       z.1   = true
+    
+    4. c1    = c1.24
+       c2    = c2.25
+       chal  = chal.26
+       pk1   = pk(x.40)
+       pk2   = pk2.28
+       rp    = rp.29
+       s1    = sign(<'QK1', 'revoke', rp.29, tx.33, chal.26, c1.24, h(target.32)
+                    >,
+                    x.40)
+       s2    = s2.31
+       target
+             = target.32
+       tx    = tx.33
+       z     = true
+       z.1   = verify(s2.31,
+                      <'QK1', 'revoke', rp.29, tx.33, chal.26, c2.25, h(target.32)>, pk2.28)
+  */
+
+rule (modulo E) Server_Accept_Veto:
+   [
+   Challenge( rp, A, cid, 'veto', tx, chal ), !ServerCred( rp, A, cid, pk ),
+   In( <change, s> )
+   ]
+  --[
+  Eq( verify(s, <'QK1', 'veto', rp, tx, chal, cid, h(<'veto', change>)>,
+             pk),
+      true
+  ),
+  AcceptVeto( rp, A, change, cid, pk, tx, chal )
+  ]->
+   [ ]
+
+  /*
+  rule (modulo AC) Server_Accept_Veto:
+     [
+     Challenge( rp, A, cid, 'veto', tx, chal ), !ServerCred( rp, A, cid, pk ),
+     In( <change, s> )
+     ]
+    --[ Eq( z, true ), AcceptVeto( rp, A, change, cid, pk, tx, chal ) ]->
+     [ ]
+    variants (modulo AC)
+    1. chal  = chal.12
+       change
+             = change.13
+       cid   = cid.14
+       pk    = pk.15
+       rp    = rp.16
+       s     = s.17
+       tx    = tx.18
+       z     = verify(s.17,
+                      <'QK1', 'veto', rp.16, tx.18, chal.12, cid.14, h(<'veto', change.13>)>,
+                      pk.15)
+    
+    2. chal  = chal.17
+       change
+             = change.18
+       cid   = cid.19
+       pk    = pk(x.29)
+       rp    = rp.21
+       s     = sign(<'QK1', 'veto', rp.21, tx.23, chal.17, cid.19, 
+                     h(<'veto', change.18>)>,
+                    x.29)
+       tx    = tx.23
+       z     = true
+  */
+
+lemma login_executable:
+  exists-trace
+  "∃ rp A cid pk tx chal #i.
+    (AcceptLogin( rp, A, cid, pk, tx, chal ) @ #i) ∧
+    (¬(∃ c #r. Compromised( c ) @ #r))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ rp A cid pk tx chal #i.
+  (AcceptLogin( rp, A, cid, pk, tx, chal ) @ #i)
+ ∧
+  ∀ c #r. (Compromised( c ) @ #r) ⇒ ⊥"
+*/
+simplify
+solve( Challenge( rp, A, cid, 'login', tx, chal ) ▶₀ #i )
+  case Server_Issue_Challenge
+  solve( !ServerCred( $RP, A, cid, pk(x) ) ▶₁ #i )
+    case Create_Daily_Credential
+    solve( !KU( sign(<'QK1', 'login', $RP, ~tx, ~chal, ~cid, 'none'>, ~sk)
+           ) @ #vk )
+      case Device_Sign_Login
+      solve( !KU( ~cid ) @ #vk.4 )
+        case Create_Daily_Credential
+        solve( !KU( ~tx ) @ #vk.7 )
+          case Server_Issue_Challenge
+          solve( !KU( ~chal ) @ #vk.8 )
+            case Server_Issue_Challenge
+            SOLVED // trace found
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma enroll_executable:
+  exists-trace
+  "∃ rp A cid pk ncid npk tx chal #i.
+    (AcceptEnroll( rp, A, cid, pk, ncid, npk, tx, chal ) @ #i) ∧
+    (¬(∃ c #r. Compromised( c ) @ #r))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ rp A cid pk ncid npk tx chal #i.
+  (AcceptEnroll( rp, A, cid, pk, ncid, npk, tx, chal ) @ #i)
+ ∧
+  ∀ c #r. (Compromised( c ) @ #r) ⇒ ⊥"
+*/
+simplify
+solve( Challenge( rp, A, cid, 'enroll', tx, chal ) ▶₀ #i )
+  case Server_Issue_Challenge
+  solve( !KU( sign(<'QK1', 'enroll', $RP, ~tx, ~chal, cid, 
+                    h(<ncid, pk(x.1)>)>,
+                   x)
+         ) @ #vk.5 )
+    case Device_Sign_Enroll_case_1
+    solve( !KU( sign(<'QK1', 'register', $RP, ~tx, ~chal, ncid, h(pk(x))>, x)
+           ) @ #vk.7 )
+      case New_Device_Proof
+      solve( !ServerCred( $RP, A, ~cid, pk(~sk) ) ▶₁ #i )
+        case Create_Daily_Credential
+        solve( !KU( ~tx ) @ #vk.15 )
+          case Server_Issue_Challenge
+          solve( !KU( ~chal ) @ #vk.18 )
+            case Server_Issue_Challenge
+            solve( !KU( ~cid ) @ #vk.16 )
+              case Create_Daily_Credential
+              solve( !KU( ~ncid ) @ #vk.12 )
+                case New_Device_Proof
+                solve( !KU( pk(~nsk) ) @ #vk.15 )
+                  case New_Device_Proof
+                  SOLVED // trace found
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma revoke_executable:
+  exists-trace
+  "∃ rp A target c1 pk1 c2 pk2 tx chal #i.
+    (AcceptRevoke( rp, A, target, c1, pk1, c2, pk2, tx, chal ) @ #i) ∧
+    (¬(∃ c #r. Compromised( c ) @ #r))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ rp A target c1 pk1 c2 pk2 tx chal #i.
+  (AcceptRevoke( rp, A, target, c1, pk1, c2, pk2, tx, chal ) @ #i)
+ ∧
+  ∀ c #r. (Compromised( c ) @ #r) ⇒ ⊥"
+*/
+simplify
+solve( Challenge( rp, A, c1, 'revoke', tx, chal ) ▶₀ #i )
+  case Server_Issue_Challenge
+  solve( !ServerCred( $RP, A, c1, pk(x) ) ▶₁ #i )
+    case Create_Daily_Credential
+    solve( !ServerCred( $RP, $A, c2, pk(x) ) ▶₂ #i )
+      case Create_Daily_Credential
+      solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                       ~sk)
+             ) @ #vk.3 )
+        case Device_Sign_Revoke
+        solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                         ~sk.1)
+               ) @ #vk.5 )
+          case Device_Sign_Revoke
+          solve( !KU( ~cid ) @ #vk.10 )
+            case Create_Daily_Credential
+            solve( !KU( ~tx ) @ #vk.12 )
+              case Server_Issue_Challenge
+              solve( !KU( ~chal ) @ #vk.13 )
+                case Server_Issue_Challenge
+                SOLVED // trace found
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma veto_executable:
+  exists-trace
+  "∃ rp A change cid pk tx chal #i.
+    (AcceptVeto( rp, A, change, cid, pk, tx, chal ) @ #i) ∧
+    (¬(∃ c #r. Compromised( c ) @ #r))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ rp A change cid pk tx chal #i.
+  (AcceptVeto( rp, A, change, cid, pk, tx, chal ) @ #i)
+ ∧
+  ∀ c #r. (Compromised( c ) @ #r) ⇒ ⊥"
+*/
+simplify
+solve( Challenge( rp, A, cid, 'veto', tx, chal ) ▶₀ #i )
+  case Server_Issue_Challenge
+  solve( !ServerCred( $RP, A, cid, pk(x) ) ▶₁ #i )
+    case Create_Daily_Credential
+    solve( !KU( sign(<'QK1', 'veto', $RP, ~tx, ~chal, ~cid, 
+                      h(<'veto', change>)>,
+                     ~sk)
+           ) @ #vk.2 )
+      case Device_Sign_Veto
+      solve( !KU( ~cid ) @ #vk.7 )
+        case Create_Daily_Credential
+        solve( !KU( ~tx ) @ #vk.10 )
+          case Server_Issue_Challenge
+          solve( !KU( ~chal ) @ #vk.11 )
+            case Server_Issue_Challenge
+            SOLVED // trace found
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma login_agreement:
+  all-traces
+  "∀ rp A cid pk tx chal #i #h.
+    ((AcceptLogin( rp, A, cid, pk, tx, chal ) @ #i) ∧
+     (HonestKey( cid, pk ) @ #h)) ⇒
+    ((∃ #j.
+       (Signed( cid, 'login', rp, tx, chal, 'none' ) @ #j) ∧ (#j < #i)) ∨
+     (∃ #r. Compromised( cid ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ rp A cid pk tx chal #i #h.
+  (AcceptLogin( rp, A, cid, pk, tx, chal ) @ #i) ∧
+  (HonestKey( cid, pk ) @ #h)
+ ∧
+  (∀ #j.
+    (Signed( cid, 'login', rp, tx, chal, 'none' ) @ #j) ⇒ ¬(#j < #i)) ∧
+  (∀ #r. (Compromised( cid ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( Challenge( rp, A, cid, 'login', tx, chal ) ▶₀ #i )
+  case Server_Issue_Challenge
+  solve( !ServerCred( $RP, A, cid, pk(x) ) ▶₁ #i )
+    case Create_Daily_Credential
+    solve( HonestKey( ~cid, pk(~sk) ) @ #h )
+      case Create_Daily_Credential
+      solve( !KU( sign(<'QK1', 'login', $RP, ~tx, ~chal, ~cid, 'none'>, ~sk)
+             ) @ #vk )
+        case Device_Sign_Login
+        by contradiction /* from formulas */
+      next
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.9 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    qed
+  next
+    case Create_Recovery_Credential
+    solve( HonestKey( ~cid, pk(~sk) ) @ #h )
+      case Create_Recovery_Credential
+      solve( !KU( sign(<'QK1', 'login', $RP, ~tx, ~chal, ~cid, 'none'>, ~sk)
+             ) @ #vk )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.9 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    qed
+  next
+    case Server_Accept_Enroll
+    solve( HonestKey( cid, pk(x) ) @ #h )
+      case Create_Daily_Credential
+      solve( !KU( sign(<'QK1', 'login', $RP.1, ~tx, ~chal, ~cid, 'none'>, ~sk)
+             ) @ #vk )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.19 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case Create_Recovery_Credential
+      solve( !KU( sign(<'QK1', 'login', $RP.1, ~tx, ~chal, ~cid, 'none'>, ~sk)
+             ) @ #vk )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.19 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case New_Device_Proof
+      solve( !KU( sign(<'QK1', 'login', $RP, ~tx.1, ~chal.1, ~ncid, 'none'>,
+                       ~nsk)
+             ) @ #vk )
+        case Device_Sign_Login
+        by contradiction /* from formulas */
+      next
+        case c_sign
+        solve( !KU( ~nsk ) @ #vk.24 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma login_injective:
+  all-traces
+  "∀ rp A A2 cid cid2 pk pk2 tx chal chal2 #i #k.
+    ((AcceptLogin( rp, A, cid, pk, tx, chal ) @ #i) ∧
+     (AcceptLogin( rp, A2, cid2, pk2, tx, chal2 ) @ #k)) ⇒
+    (#i = #k)"
+/*
+guarded formula characterizing all counter-examples:
+"∃ rp A A2 cid cid2 pk pk2 tx chal chal2 #i #k.
+  (AcceptLogin( rp, A, cid, pk, tx, chal ) @ #i) ∧
+  (AcceptLogin( rp, A2, cid2, pk2, tx, chal2 ) @ #k)
+ ∧
+  ¬(#i = #k)"
+*/
+simplify
+solve( (#i < #k)  ∥ (#k < #i) )
+  case case_1
+  solve( Challenge( rp, A, cid, 'login', tx, chal ) ▶₀ #i )
+    case Server_Issue_Challenge
+    solve( !ServerCred( $RP, A, cid, pk(x) ) ▶₁ #i )
+      case Create_Daily_Credential
+      solve( Challenge( $RP, A2, cid2, 'login', ~tx, chal2 ) ▶₀ #k )
+        case Server_Issue_Challenge
+        by contradiction /* cyclic */
+      qed
+    next
+      case Create_Recovery_Credential
+      solve( Challenge( $RP, A2, cid2, 'login', ~tx, chal2 ) ▶₀ #k )
+        case Server_Issue_Challenge
+        by contradiction /* cyclic */
+      qed
+    next
+      case Server_Accept_Enroll
+      solve( Challenge( $RP, A2, cid2, 'login', ~tx, chal2 ) ▶₀ #k )
+        case Server_Issue_Challenge
+        by contradiction /* cyclic */
+      qed
+    qed
+  qed
+next
+  case case_2
+  solve( Challenge( rp, A, cid, 'login', tx, chal ) ▶₀ #i )
+    case Server_Issue_Challenge
+    solve( !ServerCred( $RP, A, cid, pk(x) ) ▶₁ #i )
+      case Create_Daily_Credential
+      solve( Challenge( $RP, A2, cid2, 'login', ~tx, chal2 ) ▶₀ #k )
+        case Server_Issue_Challenge
+        by contradiction /* cyclic */
+      qed
+    next
+      case Create_Recovery_Credential
+      solve( Challenge( $RP, A2, cid2, 'login', ~tx, chal2 ) ▶₀ #k )
+        case Server_Issue_Challenge
+        by contradiction /* cyclic */
+      qed
+    next
+      case Server_Accept_Enroll
+      solve( Challenge( $RP, A2, cid2, 'login', ~tx, chal2 ) ▶₀ #k )
+        case Server_Issue_Challenge
+        by contradiction /* cyclic */
+      qed
+    qed
+  qed
+qed
+
+lemma recovery_never_logs_in:
+  all-traces
+  "∀ rp A cid pk tx chal #i #h #p.
+    (((AcceptLogin( rp, A, cid, pk, tx, chal ) @ #i) ∧
+      (HonestKey( cid, pk ) @ #h)) ∧
+     (Profile( cid, 'recovery' ) @ #p)) ⇒
+    (∃ #r. Compromised( cid ) @ #r)"
+/*
+guarded formula characterizing all counter-examples:
+"∃ rp A cid pk tx chal #i #h #p.
+  (AcceptLogin( rp, A, cid, pk, tx, chal ) @ #i) ∧
+  (HonestKey( cid, pk ) @ #h) ∧
+  (Profile( cid, 'recovery' ) @ #p)
+ ∧
+  ∀ #r. (Compromised( cid ) @ #r) ⇒ ⊥"
+*/
+simplify
+solve( Challenge( rp, A, cid, 'login', tx, chal ) ▶₀ #i )
+  case Server_Issue_Challenge
+  solve( !ServerCred( $RP, A, cid, pk(x) ) ▶₁ #i )
+    case Create_Daily_Credential
+    solve( HonestKey( ~cid, pk(~sk) ) @ #h )
+      case Create_Daily_Credential
+      by solve( Profile( ~cid, 'recovery' ) @ #p )
+    qed
+  next
+    case Create_Recovery_Credential
+    solve( HonestKey( ~cid, pk(~sk) ) @ #h )
+      case Create_Recovery_Credential
+      solve( Profile( ~cid, 'recovery' ) @ #p )
+        case Create_Recovery_Credential
+        solve( !KU( sign(<'QK1', 'login', $RP, ~tx, ~chal, ~cid, 'none'>, ~sk)
+               ) @ #vk )
+          case c_sign
+          solve( !KU( ~sk ) @ #vk.9 )
+            case Compromise_Device
+            by contradiction /* from formulas */
+          qed
+        qed
+      qed
+    qed
+  next
+    case Server_Accept_Enroll
+    solve( HonestKey( cid, pk(x) ) @ #h )
+      case Create_Daily_Credential
+      by solve( Profile( ~cid, 'recovery' ) @ #p )
+    next
+      case Create_Recovery_Credential
+      solve( Profile( ~cid, 'recovery' ) @ #p )
+        case Create_Recovery_Credential
+        solve( !KU( sign(<'QK1', 'login', $RP.1, ~tx, ~chal, ~cid, 'none'>, ~sk)
+               ) @ #vk )
+          case c_sign
+          solve( !KU( ~sk ) @ #vk.19 )
+            case Compromise_Device
+            by contradiction /* from formulas */
+          qed
+        qed
+      qed
+    next
+      case New_Device_Proof
+      by solve( Profile( ~ncid, 'recovery' ) @ #p )
+    qed
+  qed
+qed
+
+lemma enroll_authorized:
+  all-traces
+  "∀ rp A cid pk ncid npk tx chal #i #h.
+    ((AcceptEnroll( rp, A, cid, pk, ncid, npk, tx, chal ) @ #i) ∧
+     (HonestKey( cid, pk ) @ #h)) ⇒
+    ((∃ #j.
+       (Signed( cid, 'enroll', rp, tx, chal, h(<ncid, npk>) ) @ #j) ∧
+       (#j < #i)) ∨
+     (∃ #r. Compromised( cid ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ rp A cid pk ncid npk tx chal #i #h.
+  (AcceptEnroll( rp, A, cid, pk, ncid, npk, tx, chal ) @ #i) ∧
+  (HonestKey( cid, pk ) @ #h)
+ ∧
+  (∀ #j.
+    (Signed( cid, 'enroll', rp, tx, chal, h(<ncid, npk>) ) @ #j)
+   ⇒
+    ¬(#j < #i)) ∧
+  (∀ #r. (Compromised( cid ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( Challenge( rp, A, cid, 'enroll', tx, chal ) ▶₀ #i )
+  case Server_Issue_Challenge
+  solve( HonestKey( cid, pk(x) ) @ #h )
+    case Create_Daily_Credential
+    solve( !KU( sign(<'QK1', 'enroll', $RP.1, ~tx, ~chal, ~cid, 
+                      h(<ncid, pk(x)>)>,
+                     ~sk)
+           ) @ #vk.5 )
+      case Device_Sign_Enroll
+      by contradiction /* from formulas */
+    next
+      case c_sign
+      solve( !KU( ~sk ) @ #vk.15 )
+        case Compromise_Device
+        by contradiction /* from formulas */
+      qed
+    qed
+  next
+    case Create_Recovery_Credential
+    solve( !KU( sign(<'QK1', 'enroll', $RP.1, ~tx, ~chal, ~cid, 
+                      h(<ncid, pk(x)>)>,
+                     ~sk)
+           ) @ #vk.5 )
+      case Device_Sign_Enroll
+      by contradiction /* from formulas */
+    next
+      case c_sign
+      solve( !KU( ~sk ) @ #vk.15 )
+        case Compromise_Device
+        by contradiction /* from formulas */
+      qed
+    qed
+  next
+    case New_Device_Proof
+    solve( !KU( sign(<'QK1', 'enroll', $RP, ~tx.1, ~chal.1, ~ncid, 
+                      h(<ncid.1, pk(x)>)>,
+                     ~nsk)
+           ) @ #vk.5 )
+      case Device_Sign_Enroll
+      by contradiction /* from formulas */
+    next
+      case c_sign
+      solve( !KU( ~nsk ) @ #vk.20 )
+        case Compromise_Device
+        by contradiction /* from formulas */
+      qed
+    qed
+  qed
+qed
+
+lemma enroll_proof_of_possession:
+  all-traces
+  "∀ rp A cid pk ncid npk tx chal k #i #h.
+    ((AcceptEnroll( rp, A, cid, pk, ncid, npk, tx, chal ) @ #i) ∧
+     (HonestKey( k, npk ) @ #h)) ⇒
+    ((k = ncid) ∨ (∃ #r. Compromised( k ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ rp A cid pk ncid npk tx chal k #i #h.
+  (AcceptEnroll( rp, A, cid, pk, ncid, npk, tx, chal ) @ #i) ∧
+  (HonestKey( k, npk ) @ #h)
+ ∧
+  (¬(k = ncid)) ∧ (∀ #r. (Compromised( k ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( Challenge( rp, A, cid, 'enroll', tx, chal ) ▶₀ #i )
+  case Server_Issue_Challenge
+  solve( HonestKey( k, pk(x.1) ) @ #h )
+    case Create_Daily_Credential
+    solve( !KU( sign(<'QK1', 'enroll', $RP.1, ~tx, ~chal, cid.1, 
+                      h(<ncid, pk(~sk)>)>,
+                     x)
+           ) @ #vk.5 )
+      case Device_Sign_Enroll_case_1
+      solve( !KU( sign(<'QK1', 'register', $RP.1, ~tx, ~chal, ncid, h(pk(~sk))
+                       >,
+                       ~sk)
+             ) @ #vk.7 )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.21 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case Device_Sign_Enroll_case_2
+      solve( !KU( sign(<'QK1', 'register', $RP.1, ~tx, ~chal, ncid, h(pk(~sk))
+                       >,
+                       ~sk)
+             ) @ #vk.7 )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.21 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case Device_Sign_Enroll_case_3
+      solve( !KU( sign(<'QK1', 'register', $RP.1, ~tx, ~chal, ncid.1, 
+                        h(pk(~sk))>,
+                       ~sk)
+             ) @ #vk.7 )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.27 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case c_sign
+      solve( !KU( h(<ncid, pk(~sk)>) ) @ #vk.23 )
+        case c_h
+        solve( !KU( sign(<'QK1', 'register', $RP.1, ~tx, ~chal, ncid, h(pk(~sk))
+                         >,
+                         ~sk)
+               ) @ #vk.8 )
+          case c_sign
+          solve( !KU( ~sk ) @ #vk.30 )
+            case Compromise_Device
+            by contradiction /* from formulas */
+          qed
+        qed
+      qed
+    qed
+  next
+    case Create_Recovery_Credential
+    solve( !KU( sign(<'QK1', 'enroll', $RP.1, ~tx, ~chal, cid.1, 
+                      h(<ncid, pk(~sk)>)>,
+                     x)
+           ) @ #vk.5 )
+      case Device_Sign_Enroll_case_1
+      solve( !KU( sign(<'QK1', 'register', $RP.1, ~tx, ~chal, ncid, h(pk(~sk))
+                       >,
+                       ~sk)
+             ) @ #vk.7 )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.21 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case Device_Sign_Enroll_case_2
+      solve( !KU( sign(<'QK1', 'register', $RP.1, ~tx, ~chal, ncid, h(pk(~sk))
+                       >,
+                       ~sk)
+             ) @ #vk.7 )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.21 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case Device_Sign_Enroll_case_3
+      solve( !KU( sign(<'QK1', 'register', $RP.1, ~tx, ~chal, ncid.1, 
+                        h(pk(~sk))>,
+                       ~sk)
+             ) @ #vk.7 )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.27 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case c_sign
+      solve( !KU( h(<ncid, pk(~sk)>) ) @ #vk.23 )
+        case c_h
+        solve( !KU( sign(<'QK1', 'register', $RP.1, ~tx, ~chal, ncid, h(pk(~sk))
+                         >,
+                         ~sk)
+               ) @ #vk.8 )
+          case c_sign
+          solve( !KU( ~sk ) @ #vk.30 )
+            case Compromise_Device
+            by contradiction /* from formulas */
+          qed
+        qed
+      qed
+    qed
+  next
+    case New_Device_Proof
+    solve( !KU( sign(<'QK1', 'enroll', $RP, ~tx.1, ~chal.1, cid, 
+                      h(<ncid.1, pk(~nsk)>)>,
+                     x)
+           ) @ #vk.5 )
+      case Device_Sign_Enroll_case_1
+      solve( !KU( sign(<'QK1', 'register', $RP, ~tx.1, ~chal.1, ncid.1, 
+                        h(pk(~nsk))>,
+                       ~nsk)
+             ) @ #vk.7 )
+        case New_Device_Proof
+        by contradiction /* from formulas */
+      next
+        case c_sign
+        solve( !KU( ~nsk ) @ #vk.26 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case Device_Sign_Enroll_case_2
+      solve( !KU( sign(<'QK1', 'register', $RP, ~tx.1, ~chal.1, ncid.1, 
+                        h(pk(~nsk))>,
+                       ~nsk)
+             ) @ #vk.7 )
+        case New_Device_Proof
+        by contradiction /* from formulas */
+      next
+        case c_sign
+        solve( !KU( ~nsk ) @ #vk.26 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case Device_Sign_Enroll_case_3
+      solve( !KU( sign(<'QK1', 'register', $RP, ~tx.1, ~chal.1, ncid.2, 
+                        h(pk(~nsk))>,
+                       ~nsk)
+             ) @ #vk.7 )
+        case New_Device_Proof
+        by contradiction /* from formulas */
+      next
+        case c_sign
+        solve( !KU( ~nsk ) @ #vk.32 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case c_sign
+      solve( !KU( h(<ncid.1, pk(~nsk)>) ) @ #vk.28 )
+        case c_h
+        solve( !KU( sign(<'QK1', 'register', $RP, ~tx.1, ~chal.1, ncid.1, 
+                          h(pk(~nsk))>,
+                         ~nsk)
+               ) @ #vk.8 )
+          case New_Device_Proof
+          by contradiction /* from formulas */
+        next
+          case c_sign
+          solve( !KU( ~nsk ) @ #vk.35 )
+            case Compromise_Device
+            by contradiction /* from formulas */
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma revoke_needs_both_signers:
+  all-traces
+  "∀ rp A target c1 pk1 c2 pk2 tx chal #i #a #b.
+    (((AcceptRevoke( rp, A, target, c1, pk1, c2, pk2, tx, chal ) @ #i) ∧
+      (HonestKey( c1, pk1 ) @ #a)) ∧
+     (HonestKey( c2, pk2 ) @ #b)) ⇒
+    (((¬(c1 = c2)) ∧
+      ((∃ #j. Signed( c1, 'revoke', rp, tx, chal, h(target) ) @ #j) ∨
+       (∃ #r. Compromised( c1 ) @ #r))) ∧
+     ((∃ #k. Signed( c2, 'revoke', rp, tx, chal, h(target) ) @ #k) ∨
+      (∃ #s. Compromised( c2 ) @ #s)))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ rp A target c1 pk1 c2 pk2 tx chal #i #a #b.
+  (AcceptRevoke( rp, A, target, c1, pk1, c2, pk2, tx, chal ) @ #i) ∧
+  (HonestKey( c1, pk1 ) @ #a) ∧
+  (HonestKey( c2, pk2 ) @ #b)
+ ∧
+  ((c1 = c2) ∨
+   ((∀ #j. (Signed( c1, 'revoke', rp, tx, chal, h(target) ) @ #j) ⇒ ⊥) ∧
+    (∀ #r. (Compromised( c1 ) @ #r) ⇒ ⊥)) ∨
+   ((∀ #k. (Signed( c2, 'revoke', rp, tx, chal, h(target) ) @ #k) ⇒ ⊥) ∧
+    (∀ #s. (Compromised( c2 ) @ #s) ⇒ ⊥)))"
+*/
+simplify
+solve( (c1 = c2)  ∥
+       ((∀ #j. (Signed( c1, 'revoke', rp, tx, chal, h(target) ) @ #j) ⇒ ⊥) ∧
+        (∀ #r. (Compromised( c1 ) @ #r) ⇒ ⊥))  ∥
+       ((∀ #k. (Signed( c2, 'revoke', rp, tx, chal, h(target) ) @ #k) ⇒ ⊥) ∧
+        (∀ #s. (Compromised( c2 ) @ #s) ⇒ ⊥)) )
+  case case_1
+  by contradiction /* from formulas */
+next
+  case case_2
+  solve( Challenge( rp, A, c1, 'revoke', tx, chal ) ▶₀ #i )
+    case Server_Issue_Challenge
+    solve( !ServerCred( $RP, A, c1, pk(x) ) ▶₁ #i )
+      case Create_Daily_Credential
+      solve( !ServerCred( $RP, $A, c2, pk(x) ) ▶₂ #i )
+        case Create_Daily_Credential
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.13 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      next
+        case Create_Recovery_Credential
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.13 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      next
+        case Server_Accept_Enroll
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( c2, pk(x) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.24 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          next
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.24 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          next
+            case New_Device_Proof
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.29 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case Create_Recovery_Credential
+      solve( !ServerCred( $RP, $A, c2, pk(x) ) ▶₂ #i )
+        case Create_Daily_Credential
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Recovery_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.13 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      next
+        case Create_Recovery_Credential
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Recovery_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.13 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      next
+        case Server_Accept_Enroll
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Recovery_Credential
+          solve( HonestKey( c2, pk(x) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.24 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          next
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.24 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          next
+            case New_Device_Proof
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.29 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case Server_Accept_Enroll
+      solve( !ServerCred( $RP, A, c2, pk(x.1) ) ▶₂ #i )
+        case Create_Daily_Credential
+        solve( HonestKey( c1, pk(x) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.23 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        next
+          case Create_Recovery_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.23 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        next
+          case New_Device_Proof
+          solve( HonestKey( ~cid, pk(~sk) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~ncid, h(target)
+                             >,
+                             ~nsk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~nsk ) @ #vk.28 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      next
+        case Create_Recovery_Credential
+        solve( HonestKey( c1, pk(x) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.23 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        next
+          case Create_Recovery_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.23 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        next
+          case New_Device_Proof
+          solve( HonestKey( ~cid, pk(~sk) ) @ #b )
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~ncid, h(target)
+                             >,
+                             ~nsk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~nsk ) @ #vk.28 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      next
+        case Server_Accept_Enroll
+        solve( HonestKey( c1, pk(x) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( c2, pk(x) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.33 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          next
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.33 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          next
+            case New_Device_Proof
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~cid, h(target)
+                             >,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.38 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        next
+          case Create_Recovery_Credential
+          solve( HonestKey( c2, pk(x) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.33 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          next
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.33 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          next
+            case New_Device_Proof
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~cid, h(target)
+                             >,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.38 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        next
+          case New_Device_Proof
+          solve( HonestKey( c2, pk(x) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~ncid, 
+                              h(target)>,
+                             ~nsk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~nsk ) @ #vk.38 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          next
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~ncid, 
+                              h(target)>,
+                             ~nsk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~nsk ) @ #vk.38 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          next
+            case New_Device_Proof
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.2, ~chal.2, ~ncid, h(target)
+                             >,
+                             ~nsk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~nsk ) @ #vk.43 )
+                case Compromise_Device
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+next
+  case case_3
+  solve( Challenge( rp, A, c1, 'revoke', tx, chal ) ▶₀ #i )
+    case Server_Issue_Challenge
+    solve( !ServerCred( $RP, A, c1, pk(x) ) ▶₁ #i )
+      case Create_Daily_Credential
+      solve( !ServerCred( $RP, $A, c2, pk(x) ) ▶₂ #i )
+        case Create_Daily_Credential
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                               ~sk.1)
+                     ) @ #vk.5 )
+                case Device_Sign_Revoke
+                by contradiction /* from formulas */
+              next
+                case c_sign
+                solve( !KU( ~sk.1 ) @ #vk.18 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.13 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.28 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Create_Recovery_Credential
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                               ~sk.1)
+                     ) @ #vk.5 )
+                case Device_Sign_Revoke
+                by contradiction /* from formulas */
+              next
+                case c_sign
+                solve( !KU( ~sk.1 ) @ #vk.18 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.13 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.28 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Server_Accept_Enroll
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( c2, pk(x) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                               ~sk.1)
+                     ) @ #vk.5 )
+                case c_sign
+                solve( !KU( ~sk.1 ) @ #vk.30 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.24 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.39 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          next
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                               ~sk.1)
+                     ) @ #vk.5 )
+                case c_sign
+                solve( !KU( ~sk.1 ) @ #vk.30 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.24 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.39 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          next
+            case New_Device_Proof
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~ncid, h(target)
+                               >,
+                               ~nsk)
+                     ) @ #vk.5 )
+                case Device_Sign_Revoke
+                by contradiction /* from formulas */
+              next
+                case c_sign
+                solve( !KU( ~nsk ) @ #vk.35 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.29 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~ncid, h(target)
+                                 >,
+                                 ~nsk)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~nsk ) @ #vk.44 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case Create_Recovery_Credential
+      solve( !ServerCred( $RP, $A, c2, pk(x) ) ▶₂ #i )
+        case Create_Daily_Credential
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Recovery_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                               ~sk.1)
+                     ) @ #vk.5 )
+                case Device_Sign_Revoke
+                by contradiction /* from formulas */
+              next
+                case c_sign
+                solve( !KU( ~sk.1 ) @ #vk.18 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.13 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.28 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Create_Recovery_Credential
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Recovery_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                               ~sk.1)
+                     ) @ #vk.5 )
+                case Device_Sign_Revoke
+                by contradiction /* from formulas */
+              next
+                case c_sign
+                solve( !KU( ~sk.1 ) @ #vk.18 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.13 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.28 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Server_Accept_Enroll
+        solve( HonestKey( ~cid, pk(~sk) ) @ #a )
+          case Create_Recovery_Credential
+          solve( HonestKey( c2, pk(x) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                               ~sk.1)
+                     ) @ #vk.5 )
+                case c_sign
+                solve( !KU( ~sk.1 ) @ #vk.30 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.24 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.39 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          next
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                               ~sk.1)
+                     ) @ #vk.5 )
+                case c_sign
+                solve( !KU( ~sk.1 ) @ #vk.30 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.24 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.39 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          next
+            case New_Device_Proof
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~ncid, h(target)
+                               >,
+                               ~nsk)
+                     ) @ #vk.5 )
+                case Device_Sign_Revoke
+                by contradiction /* from formulas */
+              next
+                case c_sign
+                solve( !KU( ~nsk ) @ #vk.35 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.29 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~ncid, h(target)
+                                 >,
+                                 ~nsk)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~nsk ) @ #vk.44 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case Server_Accept_Enroll
+      solve( !ServerCred( $RP, A, c2, pk(x.1) ) ▶₂ #i )
+        case Create_Daily_Credential
+        solve( HonestKey( c1, pk(x) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.23 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.38 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        next
+          case Create_Recovery_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.23 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.38 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        next
+          case New_Device_Proof
+          solve( HonestKey( ~cid, pk(~sk) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~ncid, h(target)
+                             >,
+                             ~nsk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~cid, h(target)>,
+                               ~sk)
+                     ) @ #vk.5 )
+                case Device_Sign_Revoke
+                by contradiction /* from formulas */
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.34 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~nsk ) @ #vk.28 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~cid, h(target)>,
+                                 ~sk)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk ) @ #vk.43 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Create_Recovery_Credential
+        solve( HonestKey( c1, pk(x) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.23 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.38 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        next
+          case Create_Recovery_Credential
+          solve( HonestKey( ~cid.1, pk(~sk.1) ) @ #b )
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.23 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.38 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        next
+          case New_Device_Proof
+          solve( HonestKey( ~cid, pk(~sk) ) @ #b )
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~ncid, h(target)
+                             >,
+                             ~nsk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~cid, h(target)>,
+                               ~sk)
+                     ) @ #vk.5 )
+                case Device_Sign_Revoke
+                by contradiction /* from formulas */
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.34 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~nsk ) @ #vk.28 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~cid, h(target)>,
+                                 ~sk)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk ) @ #vk.43 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Server_Accept_Enroll
+        solve( HonestKey( c1, pk(x) ) @ #a )
+          case Create_Daily_Credential
+          solve( HonestKey( c2, pk(x) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.33 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.48 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          next
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.33 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.48 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          next
+            case New_Device_Proof
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~cid, h(target)
+                             >,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.38 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~ncid, 
+                                  h(target)>,
+                                 ~nsk)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~nsk ) @ #vk.53 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        next
+          case Create_Recovery_Credential
+          solve( HonestKey( c2, pk(x) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.33 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.48 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          next
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid, h(target)>,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.33 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.2, ~tx, ~chal, ~cid.1, h(target)>,
+                                 ~sk.1)
+                       ) @ #vk.5 )
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.48 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          next
+            case New_Device_Proof
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~cid, h(target)
+                             >,
+                             ~sk)
+                   ) @ #vk.3 )
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.38 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~ncid, 
+                                  h(target)>,
+                                 ~nsk)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~nsk ) @ #vk.53 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        next
+          case New_Device_Proof
+          solve( HonestKey( c2, pk(x) ) @ #b )
+            case Create_Daily_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~ncid, 
+                              h(target)>,
+                             ~nsk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~cid, h(target)>,
+                               ~sk)
+                     ) @ #vk.5 )
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.45 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~nsk ) @ #vk.38 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~cid, h(target)
+                                 >,
+                                 ~sk)
+                       ) @ #vk.5 )
+                  case c_sign
+                  solve( !KU( ~sk ) @ #vk.53 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          next
+            case Create_Recovery_Credential
+            solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~ncid, 
+                              h(target)>,
+                             ~nsk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.1, ~chal.1, ~cid, h(target)>,
+                               ~sk)
+                     ) @ #vk.5 )
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.45 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~nsk ) @ #vk.38 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP.1, ~tx.1, ~chal.1, ~cid, h(target)
+                                 >,
+                                 ~sk)
+                       ) @ #vk.5 )
+                  case c_sign
+                  solve( !KU( ~sk ) @ #vk.53 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          next
+            case New_Device_Proof
+            solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.2, ~chal.2, ~ncid, h(target)
+                             >,
+                             ~nsk)
+                   ) @ #vk.3 )
+              case Device_Sign_Revoke
+              solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.2, ~chal.2, ~ncid.1, 
+                                h(target)>,
+                               ~nsk.1)
+                     ) @ #vk.5 )
+                case Device_Sign_Revoke
+                by contradiction /* from formulas */
+              next
+                case c_sign
+                solve( !KU( ~nsk.1 ) @ #vk.50 )
+                  case Compromise_Device
+                  by contradiction /* from formulas */
+                qed
+              qed
+            next
+              case c_sign
+              solve( !KU( ~nsk ) @ #vk.43 )
+                case Compromise_Device
+                solve( !KU( sign(<'QK1', 'revoke', $RP, ~tx.2, ~chal.2, ~ncid.1, 
+                                  h(target)>,
+                                 ~nsk.1)
+                       ) @ #vk.5 )
+                  case Device_Sign_Revoke
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~nsk.1 ) @ #vk.58 )
+                    case Compromise_Device
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma veto_authorized:
+  all-traces
+  "∀ rp A change cid pk tx chal #i #h.
+    ((AcceptVeto( rp, A, change, cid, pk, tx, chal ) @ #i) ∧
+     (HonestKey( cid, pk ) @ #h)) ⇒
+    ((∃ #j.
+       (Signed( cid, 'veto', rp, tx, chal, h(<'veto', change>) ) @ #j) ∧
+       (#j < #i)) ∨
+     (∃ #r. Compromised( cid ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ rp A change cid pk tx chal #i #h.
+  (AcceptVeto( rp, A, change, cid, pk, tx, chal ) @ #i) ∧
+  (HonestKey( cid, pk ) @ #h)
+ ∧
+  (∀ #j.
+    (Signed( cid, 'veto', rp, tx, chal, h(<'veto', change>) ) @ #j)
+   ⇒
+    ¬(#j < #i)) ∧
+  (∀ #r. (Compromised( cid ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( Challenge( rp, A, cid, 'veto', tx, chal ) ▶₀ #i )
+  case Server_Issue_Challenge
+  solve( !ServerCred( $RP, A, cid, pk(x) ) ▶₁ #i )
+    case Create_Daily_Credential
+    solve( HonestKey( ~cid, pk(~sk) ) @ #h )
+      case Create_Daily_Credential
+      solve( !KU( sign(<'QK1', 'veto', $RP, ~tx, ~chal, ~cid, 
+                        h(<'veto', change>)>,
+                       ~sk)
+             ) @ #vk.2 )
+        case Device_Sign_Veto
+        by contradiction /* from formulas */
+      next
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.11 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    qed
+  next
+    case Create_Recovery_Credential
+    solve( HonestKey( ~cid, pk(~sk) ) @ #h )
+      case Create_Recovery_Credential
+      solve( !KU( sign(<'QK1', 'veto', $RP, ~tx, ~chal, ~cid, 
+                        h(<'veto', change>)>,
+                       ~sk)
+             ) @ #vk.2 )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.11 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    qed
+  next
+    case Server_Accept_Enroll
+    solve( HonestKey( cid, pk(x) ) @ #h )
+      case Create_Daily_Credential
+      solve( !KU( sign(<'QK1', 'veto', $RP.1, ~tx, ~chal, ~cid, 
+                        h(<'veto', change>)>,
+                       ~sk)
+             ) @ #vk.2 )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.21 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case Create_Recovery_Credential
+      solve( !KU( sign(<'QK1', 'veto', $RP.1, ~tx, ~chal, ~cid, 
+                        h(<'veto', change>)>,
+                       ~sk)
+             ) @ #vk.2 )
+        case c_sign
+        solve( !KU( ~sk ) @ #vk.21 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    next
+      case New_Device_Proof
+      solve( !KU( sign(<'QK1', 'veto', $RP, ~tx.1, ~chal.1, ~ncid, 
+                        h(<'veto', change>)>,
+                       ~nsk)
+             ) @ #vk.2 )
+        case Device_Sign_Veto
+        by contradiction /* from formulas */
+      next
+        case c_sign
+        solve( !KU( ~nsk ) @ #vk.26 )
+          case Compromise_Device
+          by contradiction /* from formulas */
+        qed
+      qed
+    qed
+  qed
+qed
+
+/* All wellformedness checks were successful. */
+
+/*
+Generated from:
+Tamarin version 1.12.0
+Maude version 3.5.1
+Git revision: 82780bbaf3328a45f624ddb41e51bf75425f851c (with uncommited changes), branch: master
+Compiled at: 2026-03-07 14:22:39.174278293 UTC
+*/
+
+end
+
+==============================================================================
+summary of summaries:
+
+analyzed: quantumkey.spthy
+
+  processing time: 20.66s
+  
+  login_executable (exists-trace): verified (8 steps)
+  enroll_executable (exists-trace): verified (11 steps)
+  revoke_executable (exists-trace): verified (10 steps)
+  veto_executable (exists-trace): verified (8 steps)
+  login_agreement (all-traces): verified (23 steps)
+  login_injective (all-traces): verified (18 steps)
+  recovery_never_logs_in (all-traces): verified (17 steps)
+  enroll_authorized (all-traces): verified (15 steps)
+  enroll_proof_of_possession (all-traces): verified (49 steps)
+  revoke_needs_both_signers (all-traces): verified (345 steps)
+  veto_authorized (all-traces): verified (23 steps)
+
+==============================================================================

@@ -1,6 +1,8 @@
 """ADR 0009: an existing credential authorizes enrolling another credential
 (the account then has both) and revoking one of the account's credentials."""
 
+from tests.helpers import credential_status
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -58,7 +60,7 @@ def can_login(client, username, cred):
 
 
 def status(client, cred):
-    return client.get(f"/credentials/{cred.credential_id}").json()["status"]
+    return credential_status(client, cred.credential_id)["status"]
 
 
 # -- enroll ----------------------------------------------------------------------
@@ -116,7 +118,7 @@ def test_enroll_records_the_new_device(client):
     ).json()
     body = enroll_body(started, new, *migration_signatures(started, first, new, Operation.ENROLL), "qkd-" + "1" * 32)
     assert client.post("/auth/enroll/complete", json=body).status_code == 200
-    assert client.get(f"/credentials/{new.credential_id}").json()["device_id"] == "qkd-" + "1" * 32
+    assert credential_status(client, new.credential_id)["device_id"] == "qkd-" + "1" * 32
 
 
 def test_enroll_cannot_reuse_a_credential_id(client):
@@ -142,7 +144,12 @@ def revoke(client, username, authorizer, target_id, signed_target=None):
     if started.status_code != 200:
         return started
     started = started.json()
-    binding = revocation_binding(signed_target if signed_target is not None else target_id)
+    from quantumkey.protocol.migration import history_binding
+
+    binding = history_binding(
+        revocation_binding(signed_target if signed_target is not None else target_id),
+        started["log_head"],
+    )
     signature = crypto.sign(
         authorizer.algorithm, authorizer.private_key,
         message(Operation.REVOKE, started, authorizer, extra=binding),
@@ -302,7 +309,9 @@ def test_a_session_lists_the_accounts_credentials(client):
     assert set(listed[0]) == {
         "credential_id", "status", "algorithm", "device_id", "allowed_ops", "created_at", "replaced_by"
     }
-    assert set(listed[0]["allowed_ops"]) == {"register", "login", "migrate", "enroll", "revoke"}
+    assert set(listed[0]["allowed_ops"]) == {
+        "register", "login", "migrate", "enroll", "revoke", "veto"
+    }
 
 
 def test_listing_shows_only_the_sessions_account(client):
@@ -316,3 +325,30 @@ def test_listing_needs_a_session(client):
     two_device_account(client)
     response = client.get("/auth/credentials")
     assert (response.status_code, response.json()) == (401, {"error": "invalid_session"})
+
+
+def test_a_change_signed_on_a_stale_log_head_is_refused(client):
+    from quantumkey import crypto
+    from quantumkey.protocol.migration import history_binding, revocation_binding
+    from tests.helpers import message
+
+    first, second = two_device_account(client)
+    started = client.post(
+        "/auth/revoke/start", json={"username": "alice", "credential_id": first.credential_id}
+    ).json()
+    enroll(client, "alice", first)  # the log moves on before the revocation completes
+    signature = crypto.sign(
+        first.algorithm, first.private_key,
+        message(Operation.REVOKE, started, first,
+                extra=history_binding(revocation_binding(second.credential_id), started["log_head"])),
+    )
+    response = client.post(
+        "/auth/revoke/complete",
+        json={
+            "transaction_id": started["transaction_id"],
+            "target_credential_id": second.credential_id,
+            "signature": crypto.b64e(signature),
+        },
+    )
+    assert (response.status_code, response.json()) == (409, {"error": "stale_history"})
+    assert status(client, second) == "active"

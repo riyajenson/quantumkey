@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from quantumkey import crypto
 from quantumkey.protocol.message import Operation, SignedMessage
 from quantumkey.protocol.policy import Policy
-from quantumkey.protocol.migration import migration_binding
+from quantumkey.protocol.migration import history_binding, migration_binding
 
 RP_ID = "quantumkey.local"
 
@@ -144,8 +144,9 @@ def migration_signatures(
 ) -> tuple[bytes, bytes]:
     """The authorizer's signature over the new-credential binding (migrate or
     enroll) and the new key's proof of possession."""
-    binding = migration_binding(
-        new.credential_id, new.algorithm, new.public_key, new.policy.digest()
+    binding = history_binding(
+        migration_binding(new.credential_id, new.algorithm, new.public_key, new.policy.digest()),
+        started["log_head"],
     )
     old_sig = crypto.sign(
         old.algorithm, old.private_key, message(operation, started, old, extra=binding)
@@ -168,4 +169,15 @@ def migrate_body(started: dict, new: Cred, old_sig: bytes, new_sig: bytes) -> di
         "new_policy": crypto.b64e(new.policy.canonical_bytes()),
         "old_signature": crypto.b64e(old_sig),
         "new_signature": crypto.b64e(new_sig),
+    }
+
+
+def credential_status(http, credential_id: str) -> dict:
+    """The relying party's record of one credential (operator view; there is
+    no unauthenticated HTTP route for it). Applies due pending changes first."""
+    rp = getattr(http, "app", http).state.rp
+    status, replaced_by, device_id = rp.credential_status(credential_id)
+    return {
+        "credential_id": credential_id, "status": status,
+        "replaced_by": replaced_by, "device_id": device_id,
     }

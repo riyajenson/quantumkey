@@ -1,6 +1,8 @@
 """Phase 4 milestone: keygen + challenge + signing + verification, end to end,
 with the negative cases the gate requires."""
 
+from tests.helpers import credential_status
+
 import sqlite3
 
 import pytest
@@ -84,12 +86,15 @@ def test_signer_refuses_other_relying_parties_and_disallowed_operations(http, si
     challenge = b"\x07" * 32
     with pytest.raises(SigningRefused):
         signer.sign(credential_id, SignRequest(Operation.LOGIN, "evil.example", "tx", challenge))
-    with pytest.raises(SigningRefused):
+    with pytest.raises(SigningRefused, match="not allowed"):
         # Migration was not granted by this credential's policy.
         from quantumkey.authenticator.core import MigrationTarget
 
         target = MigrationTarget("x", "ML-DSA-65", b"k", b"h" * 32)
-        signer.sign(credential_id, SignRequest(Operation.MIGRATE, RP_ID, "tx", challenge, target))
+        signer.sign(
+            credential_id,
+            SignRequest(Operation.MIGRATE, RP_ID, "tx", challenge, target, history_head="ab" * 32),
+        )
 
 
 def test_signer_enforces_rate_limit_and_expiry(http, tmp_path, clock):
@@ -117,8 +122,10 @@ def test_signer_rejects_malformed_requests(signer):
         signer.sign("c1", SignRequest(Operation.LOGIN, RP_ID, "tx", b"short"))
     with pytest.raises(SigningRefused):
         signer.sign("missing", SignRequest(Operation.LOGIN, RP_ID, "tx", b"\x00" * 32))
-    with pytest.raises(SigningRefused):  # migrate without a target
-        signer.sign("c1", SignRequest(Operation.MIGRATE, RP_ID, "tx", b"\x00" * 32))
+    with pytest.raises(SigningRefused, match="target"):  # migrate without a target
+        signer.sign(
+            "c1", SignRequest(Operation.MIGRATE, RP_ID, "tx", b"\x00" * 32, history_head="ab" * 32)
+        )
 
 
 def test_signature_for_one_operation_is_useless_for_another(http, signer):
@@ -146,6 +153,6 @@ def test_signature_for_one_operation_is_useless_for_another(http, signer):
         },
     )
     assert response.status_code == 401
-    assert http.get(f"/credentials/{old_id}").json()["status"] == "active"
+    assert credential_status(http, old_id)["status"] == "active"
     with pytest.raises(ServerRejected):
         AuthClient(http, RP_ID).login("alice", signer, "qk-attacker")

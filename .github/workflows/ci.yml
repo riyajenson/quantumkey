@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, account-log]
 
 env:
   LIBOQS_VERSION: "0.16.0"
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-26.04
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17@sha256:b8faeff7712663c2773a190181e1246e37e364b887611c04658c28b44e2408fe
         env:
           POSTGRES_USER: qk_test_user
           POSTGRES_PASSWORD: qk_test_password
@@ -38,14 +38,17 @@ jobs:
           cmake --build liboqs/build
           sudo cmake --install liboqs/build
           sudo ldconfig
-      - name: Install
-        run: pip install -e ".[test,postgres]"
+      - name: Install (exactly the lockfile)
+        run: |
+          pip install --no-deps -r phase2/requirements.lock.txt
+          pip install --no-deps -e .
+          pip check
       - name: Tests (SQLite)
         run: python -m pytest -q
-      - name: Server tests (PostgreSQL)
+      - name: Tests (PostgreSQL, whole suite)
         env:
           QK_TEST_DATABASE_URL: postgresql+psycopg://qk_test_user:qk_test_password@127.0.0.1:5432/qk_test_server
-        run: python -m pytest tests/server -q
+        run: python -m pytest -q
       - name: Benchmark
         run: |
           python -m quantumkey.bench --iterations 20 \
@@ -65,7 +68,7 @@ jobs:
     runs-on: ubuntu-26.04
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17@sha256:b8faeff7712663c2773a190181e1246e37e364b887611c04658c28b44e2408fe
         env:
           POSTGRES_USER: qk_test_user
           POSTGRES_PASSWORD: qk_test_password
@@ -80,8 +83,8 @@ jobs:
         run: docker build --build-arg LIBOQS_VERSION=${LIBOQS_VERSION} -t quantumkey:ci .
       - name: Tests in image (SQLite)
         run: docker run --rm quantumkey:ci
-      - name: Server tests in image (PostgreSQL)
+      - name: Tests in image (PostgreSQL, whole suite)
         run: |
           docker run --rm --network host \
             -e QK_TEST_DATABASE_URL=postgresql+psycopg://qk_test_user:qk_test_password@127.0.0.1:5432/qk_test_server \
-            quantumkey:ci python -m pytest tests/server -q
+            quantumkey:ci python -m pytest -q

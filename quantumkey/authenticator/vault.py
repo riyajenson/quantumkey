@@ -58,7 +58,10 @@ class KdfParams:
             raise VaultError(f"KDF parameters out of range: {values}")
 
 
-DEFAULT_KDF = KdfParams(time_cost=3, memory_kib=65_536, parallelism=1)
+# ADR 0015: 2 passes over 128 MiB, the most work that fits a 250 ms unlock on the CI
+# runner. Credentials sealed under the ADR 0008 default (3 x 64 MiB) keep their
+# stored parameters and still open.
+DEFAULT_KDF = KdfParams(time_cost=2, memory_kib=131_072, parallelism=1)
 _V2_KDF = KdfParams(time_cost=3, memory_kib=65_536, parallelism=1)  # fixed in format v2
 
 
@@ -165,6 +168,22 @@ class Vault:
         finally:
             db.close()
 
+    def get_meta(self, key: str) -> str | None:
+        """A non-secret value this vault keeps, such as a pinned log head."""
+        with self._db() as db:
+            row = db.execute("SELECT value FROM vault_meta WHERE key = ?", (key,)).fetchone()
+        return None if row is None else row[0]
+
+    def set_meta(self, key: str, value: str) -> None:
+        if key == "device_id":
+            raise VaultError("the device id cannot be changed")
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO vault_meta VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+
     @staticmethod
     def _upgrade_v2(db: sqlite3.Connection) -> None:
         """Format v2 had no KDF columns and always used _V2_KDF. Add the columns
@@ -256,6 +275,16 @@ class Vault:
 
     def unlock(self, pin: str, credential_id: str) -> bytes:
         return self._open(pin, self._row(credential_id))
+
+    def check_pin(self, pin: str) -> None:
+        """Raise VaultUnlockError unless `pin` opens this vault's first credential.
+        The decrypted key is dropped here and never returned. An empty vault
+        accepts any non-empty PIN (there is nothing to check it against)."""
+        if not pin:
+            raise VaultError("PIN must not be empty")
+        rows = self._rows()
+        if rows:
+            self._open(pin, rows[0])
 
     def change_pin(self, old_pin: str, new_pin: str, kdf: KdfParams | None = None) -> int:
         """Re-seal every credential under `new_pin` (and `kdf`, default this

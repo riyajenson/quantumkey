@@ -1,0 +1,3 @@
+same_signer_twice: revoke_needs_both_signers (all-traces): falsified - found trace (12 steps)
+login_ignores_operation: login_agreement (all-traces): falsified - found trace (10 steps)
+revoke_ignores_target: revoke_needs_both_signers (all-traces): falsified - found trace (13 steps)

@@ -32,7 +32,7 @@ The private key must never be sent to or stored by the server.
 
 QuantumKey is designed to use **ML-DSA**, the post-quantum digital-signature standard defined by NIST in FIPS 204. ML-DSA is intended to resist attacks from both classical and future quantum computers.
 
-The project will use the Open Quantum Safe `liboqs` implementation through `liboqs-python`. QuantumKey will not implement ML-DSA itself.
+The project uses the Open Quantum Safe `liboqs` implementation (0.16.0) through `liboqs-python` (0.16.0.1). QuantumKey does not implement ML-DSA itself.
 
 ## Main parts
 
@@ -41,7 +41,7 @@ The project will use the Open Quantum Safe `liboqs` implementation through `libo
 3. **Signing backend** - separates the authentication workflow from the place where signing happens.
 4. **Future hardware token** - may later perform signing through USB Serial or USB HID without requiring the server protocol to be redesigned.
 
-The first authenticator will be command-line based. A PySide6 desktop interface will be added only after the authentication and vault layers are stable.
+The authenticator is command-line based. A PySide6 desktop interface (Phase 7) uses the same application services.
 
 ## First important milestone
 
@@ -57,7 +57,7 @@ server-side verification
 successful authentication
 ```
 
-## Planned capabilities
+## Capabilities
 
 - ML-DSA key generation, signing, and verification
 - Registration and challenge-response login
@@ -80,7 +80,7 @@ successful authentication
 
 ## Project status
 
-QuantumKey has a working research prototype on the `phase-3` branch. It meets the Phase 3 and 4 gates of [the plan](PHASES.md), most of Phase 5, and the Phase 8 gate in simulation (status per phase: [docs/MILESTONE_ACCEPTANCE.md](docs/MILESTONE_ACCEPTANCE.md)). It consists of a FastAPI relying party with atomic single-use challenges, a PIN-protected multi-credential vault, a software signer, a virtual token process, and a CLI. Registration, login and software-to-token credential migration work for ML-DSA-44/65/87, and replay, expiry, tampering, mismatch and concurrency cases are rejected in automated tests.
+QuantumKey has a working research prototype on the `account-log` branch (`main` lags it until the next merge). It meets the Phase 3 and 4 gates of [the plan](PHASES.md), most of Phase 5, and the Phase 8 gate in simulation (status per phase: [docs/MILESTONE_ACCEPTANCE.md](docs/MILESTONE_ACCEPTANCE.md)). It consists of a FastAPI relying party with atomic single-use challenges, a PIN-protected multi-credential vault, a software signer, a virtual token process, and a CLI. Registration, login and software-to-token credential migration work for ML-DSA-44/65/87, and replay, expiry, tampering, mismatch and concurrency cases are rejected in automated tests.
 
 Candidate research contributions (structured-request signing, credential-bound signing policy, key-export-free migration) and their limits and prior art are in [docs/RESEARCH_NOTES.md](docs/RESEARCH_NOTES.md); the design is in [docs/superpowers/specs](docs/superpowers/specs/2026-11-06-policy-bound-migratable-credentials-design.md).
 
@@ -92,6 +92,7 @@ python -m pytest -q
 python -m uvicorn quantumkey.server.app:create_app --factory --port 8000
 python -m quantumkey.server.admin invite alice    # prints a one-time invite, valid 24 h
 python -m quantumkey.server.admin purge           # optional: the server also purges expired rows itself
+python -m quantumkey.server.admin status <credential-id>   # operator view of one credential
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 register alice --invite <invite>
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 login alice
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 change-pin           # new PIN from QK_NEW_PIN or a prompt
@@ -99,9 +100,15 @@ python -m quantumkey.authenticator.cli --vault vault.sqlite3 delete <credential-
 python -m quantumkey.authenticator.cli --vault vault.sqlite3 enroll alice <credential-id> --new-vault phone.sqlite3
 python -m quantumkey.authenticator.cli --vault phone.sqlite3 revoke alice <lost-credential-id> --with <phone-credential-id>
 python -m quantumkey.authenticator.cli --vault phone.sqlite3 devices alice
-python -m quantumkey.authenticator.cli --vault vault.sqlite3 enroll alice <credential-id> --new-vault backup.sqlite3 --recovery   # offline; cannot log in
+python -m quantumkey.authenticator.cli --vault vault.sqlite3 enroll alice <credential-id> --new-vault backup.sqlite3 --recovery   # offline; cannot log in; its changes wait 72 h
+python -m quantumkey.authenticator.cli --vault vault.sqlite3 veto alice <change-id>                 # cancel a pending change (see devices)
+python -m quantumkey.authenticator.cli --vault vault.sqlite3 audit alice                          # verify the account's change log
+python -m quantumkey.authenticator.cli --vault vault.sqlite3 register alice --invite <invite> --quorum 2   # account changes need 2 devices
+python -m quantumkey.authenticator.cli --vault vault.sqlite3 revoke alice <id> --with <own-id> --cosign-vault phone.sqlite3
 python -m quantumkey.bench --iterations 20
 python -m quantumkey.authenticator.calibrate --target-ms 250 500   # Argon2id parameters for a target unlock time
+python -m quantumkey.loadtest --users 20 --workers 8 --duration 30  # login throughput and latency percentiles
+python -m quantumkey.gui                                           # desktop authenticator (Phase 7, PySide6)
 ```
 
 Or on Linux in Docker, with liboqs built in Release mode:
@@ -118,14 +125,14 @@ If your network or antivirus inspects HTTPS (for example Norton's Web Shield), t
 docker build --secret id=extra_ca,src="C:\ProgramData\Norton\Antivirus\wscert.pem" -t quantumkey:dev .
 ```
 
-To run the server tests against PostgreSQL 17, share the database container's network so it is on loopback, which the test guard in `tests/helpers.py` requires:
+To run the test suite against PostgreSQL 17, share the database container's network so it is on loopback, which the test guard in `tests/helpers.py` requires:
 
 ```bash
 cid=$(docker run --rm -d -e POSTGRES_USER=qk_test_user -e POSTGRES_PASSWORD=qk_test_password -e POSTGRES_DB=qk_test_server postgres:17)
 until docker exec "$cid" pg_isready -U qk_test_user -d qk_test_server; do sleep 1; done; sleep 2
 docker run --rm --network "container:$cid" \
   -e QK_TEST_DATABASE_URL=postgresql+psycopg://qk_test_user:qk_test_password@127.0.0.1:5432/qk_test_server \
-  quantumkey:dev python -m pytest tests/server -q
+  quantumkey:dev python -m pytest -q
 docker stop "$cid"
 ```
 
@@ -134,6 +141,7 @@ Read more:
 - [System architecture](ARCHITECTURE.md)
 - [Development phases](PHASES.md)
 - [Phase 2 validation results and setup](phase2/README.md)
+- [Formal model and proofs](docs/formal/README.md)
 
 ## Important limitation
 

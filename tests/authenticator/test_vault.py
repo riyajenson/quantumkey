@@ -39,8 +39,21 @@ def columns(path, sql):
 
 
 def test_format_and_default_parameters():
+    # ADR 0015: the most work that fits a 250 ms unlock on the CI runner.
     assert FORMAT_VERSION == 3
-    assert DEFAULT_KDF == KdfParams(time_cost=3, memory_kib=65_536, parallelism=1)
+    assert DEFAULT_KDF == KdfParams(time_cost=2, memory_kib=131_072, parallelism=1)
+
+
+def test_credentials_sealed_under_the_previous_default_still_open(tmp_path):
+    previous = KdfParams(time_cost=3, memory_kib=65_536, parallelism=1)  # ADR 0008
+    old = Vault(tmp_path / "v.sqlite3", kdf=previous)
+    private_key = put(old, credential_id="old")
+    upgraded = Vault(tmp_path / "v.sqlite3")  # opened with today's default
+    assert upgraded.unlock("1234", "old") == private_key
+    put(upgraded, credential_id="new")
+    assert columns(
+        upgraded.path, "SELECT credential_id, kdf_time_cost, kdf_memory_kib FROM credentials ORDER BY credential_id"
+    ) == [("new", 2, 131_072), ("old", 3, 65_536)]
 
 
 def test_parameters_are_stored_per_credential(tmp_path):
@@ -166,3 +179,25 @@ def test_delete_unknown_credential_raises_key_error(tmp_path):
     vault = Vault(tmp_path / "v.sqlite3", kdf=FAST)
     with pytest.raises(KeyError):
         vault.delete("1234", "nope")
+
+
+def test_vault_metadata_round_trips_and_is_per_key(tmp_path):
+    vault = Vault(tmp_path / "v.sqlite3", kdf=FAST)
+    assert vault.get_meta("log-head:rp:alice") is None
+    vault.set_meta("log-head:rp:alice", "3:abc")
+    vault.set_meta("log-head:rp:alice", "4:def")
+    vault.set_meta("log-head:rp:bob", "0:123")
+    reopened = Vault(vault.path)
+    assert (reopened.get_meta("log-head:rp:alice"), reopened.get_meta("log-head:rp:bob")) == ("4:def", "0:123")
+    assert reopened.device_id == vault.device_id  # the device id is untouched
+
+
+def test_check_pin_accepts_the_pin_and_refuses_others(tmp_path):
+    vault = Vault(tmp_path / "v.sqlite3", kdf=FAST)
+    vault.check_pin("anything")  # empty vault: nothing to check against
+    put(vault)
+    assert vault.check_pin("1234") is None
+    with pytest.raises(VaultUnlockError):
+        vault.check_pin("9999")
+    with pytest.raises(VaultError):
+        vault.check_pin("")
